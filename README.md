@@ -1,75 +1,35 @@
-# Qwik App ⚡️
+# Mochi
 
-- [Qwik Docs](https://qwik.dev/)
-- [Discord](https://qwik.dev/chat)
-- [Qwik GitHub](https://github.com/QwikDev/qwik)
-- [@QwikDev](https://twitter.com/QwikDev)
-- [Vite](https://vitejs.dev/)
+Wishlists without spoilers. A list owner shares a list; guests reserve gifts and split the cost, and the owner never sees what was reserved. See `AGENTS.md` for the product rules, decisions and conventions.
 
----
+Stack: Qwik v2 + Qwik Router (Fastify), PostgreSQL 18 + Drizzle, Better Auth, Tailwind 4 + daisyUI 5.
 
-## Project Structure
-
-This project is using Qwik with [QwikRouter](https://qwik.dev/docs/). QwikRouter is just an extra set of tools on top of Qwik to make it easier to build a full site, including directory-based routing, layouts, and more.
-
-Inside your project, you'll see the following directory structure:
-
-```
-├── public/
-│   └── ...
-└── src/
-    ├── components/
-    │   └── ...
-    └── routes/
-        └── ...
-```
-
-- `src/routes`: Provides the directory-based routing, which can include a hierarchy of `layout.tsx` layout files, and an `index.tsx` file as the page. Additionally, `index.ts` files are endpoints. Please see the [routing docs](https://qwik.dev/docs/routing/) for more info.
-
-- `src/components`: Recommended directory for components.
-
-- `public`: Any static assets, like images, can be placed in the public directory. Please see the [Vite public directory](https://vitejs.dev/guide/assets.html#the-public-directory) for more info.
-
-## Add Integrations and deployment
-
-Use the `pnpm qwik add` command to add additional integrations. Some examples of integrations includes: Cloudflare, Netlify or Express Server, and the [Static Site Generator (SSG)](https://qwik.dev/docs/guides/static-site-generation/).
+## Setup
 
 ```shell
-pnpm qwik add # or `pnpm qwik add`
+pnpm install
+cp .env.example .env          # then replace the values (see the comments inside)
+systemctl --user start podman.socket
+pnpm db:up                    # PostgreSQL 18 in podman, creates the mochi_* roles
+pnpm drizzle:migrate          # as mochi_owner
+pnpm dev                      # http://localhost:5173
 ```
 
-## Development
+E-mail in development:
+- Without `MAILTRAP_API_TOKEN` the sign-in link is only printed in the dev server log.
+- Recommended: set `MAILTRAP_API_TOKEN`, `MAILTRAP_FROM_EMAIL=hello@example.com` and `MAILTRAP_SANDBOX_ID=<your Email Testing inbox id>`. Messages then land in that Mailtrap sandbox inbox and never reach a real mailbox (`https://mailtrap.io/inboxes`).
+- Real delivery (no `MAILTRAP_SANDBOX_ID`) needs a verified sending domain; sent messages show up at `https://mailtrap.io/sending/email_logs`.
 
-Development mode uses [Vite's development server](https://vitejs.dev/). The `dev` command will server-side render (SSR) the output during development.
+Google and GitHub buttons appear once their client id and secret are set.
 
-```shell
-npm start # or `pnpm start`
-```
+## Scripts
 
-> Note: during dev mode, Vite may request a significant number of `.js` files. This does not represent a Qwik production build.
-
-## Preview
-
-The preview command will create a production build of the client modules, a production build of `src/entry.preview.tsx`, and run a local server. The preview server is only for convenience to preview a production build locally and should not be used as a production server.
-
-```shell
-pnpm preview # or `pnpm preview`
-```
-
-## Production
-
-The production build will generate client and server modules by running both client and server build commands. The build command will use Typescript to run a type check on the source code.
-
-```shell
-pnpm build # or `pnpm build`
-```
-
-## Fastify Server
-
-This app has a minimal [Fastify server](https://fastify.dev/) implementation. After running a full build, you can preview the build using the command:
-
-```
-pnpm serve
-```
-
-Then visit [http://localhost:3000/](http://localhost:3000/)
+| Script | What it does |
+|---|---|
+| `pnpm dev` / `pnpm build` / `pnpm serve` | Dev server / production build / run the built Fastify server |
+| `pnpm lint`, `pnpm build.types` | ESLint, TypeScript |
+| `pnpm test.unit` | Unit tests (no database) |
+| `pnpm test.integration` | RLS, Better Auth and service tests against `mochi_test` (wipes it) |
+| `pnpm build && pnpm test.e2e` | HTTP end-to-end test against the built server |
+| `pnpm db:up` / `db:down` / `db:reset` / `db:logs` | Local database |
+| `pnpm drizzle:generate` / `drizzle:migrate` / `drizzle:check` | Migrations (custom SQL: `drizzle-kit generate --custom --name=...`) |

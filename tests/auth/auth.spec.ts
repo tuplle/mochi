@@ -1,0 +1,246 @@
+/**
+ * Integration tests for Better Auth against the real `mochi_test` database.
+ *
+ * Covers the magic-link flow end to end (no HTTP server: `auth.handler` takes a
+ * Web Request), the bridge from `session.user.id` to RLS (`withUserContext`)
+ * and the guard rails (verified e-mail only, no provider tokens, no unsafe linking).
+ * Social sign-in needs real provider credentials and is not exercised here.
+ */
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { callAuth, createAuth, displayNameFromEmail, stripProviderTokens, validateVerifiedEmail } from "../../src/lib/auth";
+import { createDb } from "../../src/lib/db/client";
+import { withUserContext } from "../../src/lib/db/context";
+import { resetTestDb, testUrls } from "../helpers/db";
+
+const urls = testUrls();
+const BASE = "http://localhost:5173";
+
+const sent: { to: string; subject: string; text: string }[] = [];
+const { auth, pool: authPool } = createAuth({
+  databaseUrl: urls.auth,
+  baseURL: BASE,
+  secret: "test-secret-" + randomUUID(),
+  sendMail: async (m) => {
+    sent.push(m);
+  },
+});
+const { db, pool: appPool } = createDb(urls.app);
+const owner = new Pool({ connectionString: urls.migrator });
+const rows = async (text: string, params: unknown[] = []) => (await owner.query(text, params)).rows;
+
+const post = (path: string, body: unknown) =>
+  auth.handler(
+    new Request(BASE + path, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: BASE },
+      body: JSON.stringify(body),
+    }),
+  );
+
+/** Requests a magic link and returns the URL that was "e-mailed". */
+async function requestMagicLink(email: string): Promise<string> {
+  const before = sent.length;
+  const res = await post("/api/auth/sign-in/magic-link", { email, callbackURL: "/" });
+  expect(res.status).toBe(200);
+  // the mail is sent without being awaited
+  for (let i = 0; i < 50 && sent.length === before; i++) await new Promise((r) => setTimeout(r, 20));
+  expect(sent.length).toBe(before + 1);
+  const link = sent[sent.length - 1].text.match(/https?:\/\/\S+/)?.[0];
+  expect(link).toBeTruthy();
+  return link!;
+}
+
+/** Follows the magic link and returns the `Cookie` header for the new session. */
+async function signInWith(link: string): Promise<{ cookie: string; response: Response }> {
+  const response = await auth.handler(new Request(link, { headers: { origin: BASE } }));
+  const cookies = response.headers.getSetCookie().map((c) => c.split(";")[0]);
+  return { cookie: cookies.join("; "), response };
+}
+
+beforeAll(async () => {
+  await resetTestDb(urls.migrator);
+}, 120_000);
+
+afterAll(async () => {
+  await authPool.end();
+  await appPool.end();
+  await owner.end();
+});
+
+describe("magic link sign-in", () => {
+  const email = `nina-${randomUUID().slice(0, 8)}@example.test`;
+  let cookie: string;
+  let userId: string;
+
+  it("e-mails a link, creates a verified user and a session cookie", async () => {
+    const link = await requestMagicLink(email);
+    expect(sent[sent.length - 1].to).toBe(email);
+
+    const signedIn = await signInWith(link);
+    expect(signedIn.response.status).toBe(302);
+    cookie = signedIn.cookie;
+    expect(cookie).toMatch(/session_token=/);
+
+    const users = await rows("select id, email, email_verified, display_name from users where email = $1", [email]);
+    expect(users).toHaveLength(1);
+    expect(users[0].email_verified).toBe(true);
+    expect(users[0].display_name).toBe(displayNameFromEmail(email));
+    userId = users[0].id;
+  });
+
+  it("exposes our users.id as session.user.id", async () => {
+    const session = await auth.api.getSession({ headers: new Headers({ cookie }) });
+    expect(session?.user.id).toBe(userId);
+    expect(session?.user.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    expect(session?.user.name).toBe(displayNameFromEmail(email));
+  });
+
+  it("signing in again with the same e-mail reuses the user", async () => {
+    await signInWith(await requestMagicLink(email));
+    expect(await rows("select count(*)::int as n from users where email = $1", [email])).toEqual([{ n: 1 }]);
+    expect((await rows("select count(*)::int as n from sessions where user_id = $1", [userId]))[0].n).toBe(2);
+  });
+
+  it("the session identity drives RLS: the user is the owner of what they create", async () => {
+    const session = await auth.api.getSession({ headers: new Headers({ cookie }) });
+    const uid = session!.user.id;
+    await withUserContext(db, uid, (tx) =>
+      tx.execute(`insert into lists (owner_id, title) values ('${uid}', 'Via Better Auth')` as never),
+    );
+    const own = await withUserContext(db, uid, async (tx) => (await tx.execute("select title from lists" as never)).rows);
+    expect(own).toEqual([{ title: "Via Better Auth" }]);
+    const others = await withUserContext(db, randomUUID(), async (tx) => (await tx.execute("select 1 from lists" as never)).rows);
+    expect(others).toEqual([]);
+  });
+
+  it("a forged or missing session cookie yields no session", async () => {
+    expect(await auth.api.getSession({ headers: new Headers() })).toBeNull();
+    expect(
+      await auth.api.getSession({ headers: new Headers({ cookie: "better-auth.session_token=forged.value" }) }),
+    ).toBeNull();
+  });
+
+  it("an invalid magic-link token signs nobody in", async () => {
+    const bad = `${BASE}/api/auth/magic-link/verify?token=${randomUUID()}&callbackURL=%2F`;
+    const { cookie: badCookie } = await signInWith(bad);
+    expect(badCookie).not.toMatch(/session_token=/);
+  });
+
+  it("a magic link works only once", async () => {
+    const link = await requestMagicLink(email);
+    expect((await signInWith(link)).cookie).toMatch(/session_token=/);
+    expect((await signInWith(link)).cookie).not.toMatch(/session_token=/);
+  });
+});
+
+describe("guard rails", () => {
+  it("rejects users whose e-mail the provider has not verified", () => {
+    expect(validateVerifiedEmail({ user: { email: "a@b.test", emailVerified: false } })).toMatchObject({
+      error: "email_not_verified",
+    });
+    expect(validateVerifiedEmail({ user: { email: "a@b.test", emailVerified: null } })).toBeDefined();
+    expect(validateVerifiedEmail({ user: { email: "", emailVerified: true } })).toBeDefined();
+    expect(validateVerifiedEmail({ user: { email: "a@b.test", emailVerified: true } })).toBeUndefined();
+  });
+
+  it("discards provider tokens", () => {
+    const stripped = stripProviderTokens({
+      providerId: "google",
+      accountId: "123",
+      accessToken: "secret-a",
+      refreshToken: "secret-r",
+      idToken: "secret-i",
+      accessTokenExpiresAt: new Date(),
+      refreshTokenExpiresAt: new Date(),
+    });
+    expect(stripped).toMatchObject({ providerId: "google", accountId: "123", accessToken: null, refreshToken: null, idToken: null });
+    expect(stripped.accessTokenExpiresAt).toBeNull();
+  });
+
+  it("links accounts only by verified e-mail (no trustedProviders)", () => {
+    const linking = auth.options.account?.accountLinking;
+    expect(linking?.enabled).toBe(true);
+    expect(linking?.trustedProviders).toBeUndefined();
+  });
+
+  it("does not offer password sign-in", async () => {
+    const res = await post("/api/auth/sign-in/email", { email: "x@example.test", password: "password1234" });
+    expect(res.status).toBeGreaterThanOrEqual(400);
+  });
+
+  const signInRequest = (origin: string, body: unknown, cookie?: string) =>
+    auth.handler(
+      new Request(BASE + "/api/auth/sign-in/magic-link", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin, ...(cookie ? { cookie } : {}) },
+        body: JSON.stringify(body),
+      }),
+    );
+
+  // Better Auth skips these checks when NODE_ENV=test unless `disableOriginCheck: false` is explicit.
+  it("refuses requests that carry cookies from a foreign origin (CSRF)", async () => {
+    const res = await signInRequest("https://evil.example", { email: "x@example.test" }, "better-auth.session_token=abc");
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "INVALID_ORIGIN" });
+  });
+
+  it("refuses a callbackURL on a foreign origin (open redirect)", async () => {
+    const res = await signInRequest(BASE, { email: "x@example.test", callbackURL: "https://evil.example/steal" });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "INVALID_CALLBACK_URL" });
+  });
+
+  it("callAuth goes through the handler, so anonymous forms are rate limited (direct api calls are not)", async () => {
+    const sentTo: string[] = [];
+    const { auth: limited, pool } = createAuth({
+      databaseUrl: urls.auth,
+      baseURL: BASE,
+      secret: "ca-" + randomUUID(),
+      sendMail: async (m) => {
+        sentTo.push(m.to);
+      },
+    });
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 9; i++) {
+        statuses.push((await callAuth(limited, BASE, "/api/auth/sign-in/magic-link", { email: `bomb-${i}@example.test` }, "198.51.100.4")).status);
+      }
+      await new Promise((r) => setTimeout(r, 300));
+      expect(statuses).toContain(429);
+      expect(sentTo.length).toBeLessThanOrEqual(5); // never more than the limit, whatever the caller does
+      // a different client is not affected
+      expect((await callAuth(limited, BASE, "/api/auth/sign-in/magic-link", { email: "other@example.test" }, "198.51.100.5")).status).toBe(200);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("rate-limits magic-link requests per client", async () => {
+    // a fresh instance has a fresh in-memory counter
+    const { auth: limited, pool } = createAuth({
+      databaseUrl: urls.auth,
+      baseURL: BASE,
+      secret: "rl-" + randomUUID(),
+      sendMail: async () => {},
+    });
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 8; i++) {
+        const res = await limited.handler(
+          new Request(BASE + "/api/auth/sign-in/magic-link", {
+            method: "POST",
+            headers: { "content-type": "application/json", origin: BASE, "x-forwarded-for": "203.0.113.7" },
+            body: JSON.stringify({ email: `rl-${i}@example.test` }),
+          }),
+        );
+        statuses.push(res.status);
+      }
+      expect(statuses.slice(0, 5).every((st) => st === 200)).toBe(true);
+      expect(statuses).toContain(429);
+    } finally {
+      await pool.end();
+    }
+  });
+});

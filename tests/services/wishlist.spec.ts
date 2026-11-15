@@ -1,0 +1,272 @@
+/**
+ * Integration tests for the application services against the real `mochi_test`
+ * database: the owner/guest split at the query layer, sharing by link,
+ * reserving, pools, and the received-gift flow.
+ */
+import { randomUUID } from "node:crypto";
+import { Pool } from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createDb } from "../../src/lib/db/client";
+import {
+  UserError,
+  acceptShare,
+  addItem,
+  cleanPrice,
+  cleanUrl,
+  createList,
+  createShareLink,
+  decideJoinRequest,
+  guestListView,
+  joinPool,
+  leaveList,
+  leavePool,
+  listMyLists,
+  listRole,
+  markItemReceived,
+  ownerListView,
+  publicListByToken,
+  reserveItem,
+  revokeShareLink,
+  setJoinMode,
+  setShare,
+  setSplitMode,
+} from "../../src/lib/services/wishlist";
+import { resetTestDb, testUrls } from "../helpers/db";
+
+const urls = testUrls();
+const { db, pool: appPool } = createDb(urls.app);
+const admin = new Pool({ connectionString: urls.migrator });
+
+const user = {
+  owner: randomUUID(),
+  anna: randomUUID(), // reserves, organizes
+  ben: randomUUID(), // joins
+  cleo: randomUUID(), // requests to join
+  outsider: randomUUID(),
+};
+const names: Record<keyof typeof user, string> = {
+  owner: "Olga Owner",
+  anna: "Anna Guest",
+  ben: "Ben Guest",
+  cleo: "Cleo Guest",
+  outsider: "Otto Outsider",
+};
+
+let listId: string;
+let token: string;
+let ids: { bike: string; book: string };
+
+const failure = async (p: Promise<unknown>) => {
+  try {
+    await p;
+  } catch (e) {
+    return e;
+  }
+  return null;
+};
+
+beforeAll(async () => {
+  await resetTestDb(urls.migrator);
+  for (const key of Object.keys(user) as (keyof typeof user)[]) {
+    await admin.query("insert into users (id, email, email_verified, display_name) values ($1,$2,true,$3)", [
+      user[key],
+      `${key}@example.test`,
+      names[key],
+    ]);
+  }
+}, 120_000);
+
+afterAll(async () => {
+  await appPool.end();
+  await admin.end();
+});
+
+describe("input cleaning", () => {
+  it("accepts only http(s) URLs and plain prices", () => {
+    expect(cleanUrl("https://shop.example/bike?x=1")).toBe("https://shop.example/bike?x=1");
+    expect(cleanUrl("javascript:alert(1)")).toBeNull();
+    expect(cleanUrl("data:text/html,<script>")).toBeNull();
+    expect(cleanUrl("not a url")).toBeNull();
+    expect(cleanPrice("199,90")).toBe("199.90");
+    expect(cleanPrice("12")).toBe("12");
+    expect(cleanPrice("-5")).toBeNull();
+    expect(cleanPrice("1e9")).toBeNull();
+  });
+});
+
+describe("lists and items", () => {
+  it("creates a list and lists it for its owner only", async () => {
+    expect(await failure(createList(db, user.owner, { title: "   " }))).toBeInstanceOf(UserError);
+    listId = await createList(db, user.owner, { title: "Birthday 2027", description: "things I like" });
+    expect(await listMyLists(db, user.owner)).toEqual([
+      { id: listId, title: "Birthday 2027", description: "things I like", isOwner: true },
+    ]);
+    expect(await listMyLists(db, user.outsider)).toEqual([]);
+    expect(await listRole(db, user.owner, listId)).toBe("owner");
+    expect(await listRole(db, user.outsider, listId)).toBeNull();
+  });
+
+  it("adds items; hostile URLs are dropped, only the owner may add", async () => {
+    await addItem(db, user.owner, listId, { name: "Bike", url: "https://shop.example/bike", price: "299,00" });
+    await addItem(db, user.owner, listId, { name: "Book", url: "javascript:alert(1)" });
+    expect(await failure(addItem(db, user.owner, listId, { name: " " }))).toBeInstanceOf(UserError);
+    expect(await failure(addItem(db, user.outsider, listId, { name: "Sneaky" }))).toBeInstanceOf(UserError);
+
+    const view = await ownerListView(db, user.owner, listId);
+    expect(view!.items.map((i) => [i.name, i.url, i.price])).toEqual([
+      ["Bike", "https://shop.example/bike", "299.00"],
+      ["Book", null, null],
+    ]);
+    ids = { bike: view!.items[0].id, book: view!.items[1].id };
+    expect(await ownerListView(db, user.outsider, listId)).toBeNull();
+  });
+});
+
+describe("sharing by link", () => {
+  it("an anonymous visitor sees the list and items, nothing about reservations", async () => {
+    token = await createShareLink(db, user.owner, listId);
+    expect(token.length).toBeGreaterThanOrEqual(43); // 256 bits, base64url
+
+    const view = await publicListByToken(db, token);
+    expect(view).toMatchObject({ title: "Birthday 2027", ownerName: "Olga Owner" });
+    expect(view!.items.map((i) => i.name)).toEqual(["Bike", "Book"]);
+    expect(Object.keys(view!.items[0]).sort()).toEqual(["description", "id", "name", "price", "url"]);
+    expect(await publicListByToken(db, "nope")).toBeNull();
+    expect(await publicListByToken(db, "x".repeat(500))).toBeNull();
+  });
+
+  it("guests join through the reusable link and get their own view", async () => {
+    for (const g of [user.anna, user.ben, user.cleo]) {
+      expect(await acceptShare(db, g, token)).toBe(listId);
+      expect(await listRole(db, g, listId)).toBe("guest");
+    }
+    expect(await failure(acceptShare(db, user.owner, token))).toMatchObject({ message: "This is your own list." });
+    expect(await failure(acceptShare(db, user.outsider, "bogus"))).toMatchObject({ message: "This link is not valid any more." });
+
+    // the two views are exclusive: a guest has no owner view, the owner has no guest view
+    expect(await ownerListView(db, user.anna, listId)).toBeNull();
+    expect(await guestListView(db, user.owner, listId)).toBeNull();
+    expect((await guestListView(db, user.anna, listId))!.list.ownerName).toBe("Olga Owner");
+    expect((await listMyLists(db, user.anna))[0].isOwner).toBe(false);
+  });
+});
+
+describe("owner blindness in the services", () => {
+  it("reserving and pool activity change nothing the owner can see", async () => {
+    const before = JSON.stringify(await ownerListView(db, user.owner, listId));
+    const listsBefore = JSON.stringify(await listMyLists(db, user.owner));
+
+    await reserveItem(db, user.anna, ids.bike);
+    const g = await guestListView(db, user.ben, listId);
+    const poolId = g!.items[0].reservation!.poolId;
+    await joinPool(db, user.ben, poolId);
+    await leavePool(db, user.ben, poolId);
+
+    expect(JSON.stringify(await ownerListView(db, user.owner, listId))).toBe(before);
+    expect(JSON.stringify(await listMyLists(db, user.owner))).toBe(listsBefore);
+    // "canReserve" is the share-link setting the owner manages, not reservation data
+    expect(before).not.toMatch(/reservation|pool|organizer|contribut|member/i);
+  });
+
+  it("the owner cannot reserve or join on their own list", async () => {
+    expect(await failure(reserveItem(db, user.owner, ids.book))).toMatchObject({ message: "You are not allowed to do that." });
+  });
+});
+
+describe("reserving and pools (guest view)", () => {
+  it("the reserver is the organizer with the whole pool; others see only that it is reserved", async () => {
+    const anna = (await guestListView(db, user.anna, listId))!.items[0].reservation!;
+    expect(anna).toMatchObject({ role: "organizer", joinMode: "open", splitMode: "auto" });
+    expect(anna.members).toEqual([{ userId: user.anna, name: "Anna Guest", share: 100, isOrganizer: true }]);
+
+    const ben = (await guestListView(db, user.ben, listId))!.items[0].reservation!;
+    expect(ben).toMatchObject({ role: null, members: null, requests: [] }); // no member names or shares for non-members
+    expect((await guestListView(db, user.ben, listId))!.items[1].reservation).toBeNull(); // the book is still available
+  });
+
+  it("an item can only be reserved once", async () => {
+    expect(await failure(reserveItem(db, user.ben, ids.bike))).toMatchObject({ message: "Someone has just reserved this item." });
+  });
+
+  it("an open pool: joining splits equally, members see everyone", async () => {
+    const poolId = (await guestListView(db, user.ben, listId))!.items[0].reservation!.poolId;
+    expect(await joinPool(db, user.ben, poolId)).toBe("joined");
+    const members = (await guestListView(db, user.ben, listId))!.items[0].reservation!.members!;
+    expect(members.map((m) => [m.name, m.share, m.isOrganizer])).toEqual([
+      ["Anna Guest", 50, true],
+      ["Ben Guest", 50, false],
+    ]);
+  });
+
+  it("an approval-required pool: request, approve, then join", async () => {
+    const poolId = (await guestListView(db, user.anna, listId))!.items[0].reservation!.poolId;
+    await setJoinMode(db, user.anna, poolId, "approval_required");
+
+    expect(await joinPool(db, user.cleo, poolId)).toBe("requested");
+    expect((await guestListView(db, user.cleo, listId))!.items[0].reservation).toMatchObject({ hasPendingRequest: true, role: null });
+
+    const requests = (await guestListView(db, user.anna, listId))!.items[0].reservation!.requests;
+    expect(requests.map((r) => r.name)).toEqual(["Cleo Guest"]);
+    expect((await guestListView(db, user.ben, listId))!.items[0].reservation!.requests).toEqual([]); // organizer only
+
+    await decideJoinRequest(db, user.anna, requests[0].id, true);
+    expect((await guestListView(db, user.cleo, listId))!.items[0].reservation).toMatchObject({ hasApprovedRequest: true });
+    expect(await joinPool(db, user.cleo, poolId)).toBe("joined");
+    const members = (await guestListView(db, user.cleo, listId))!.items[0].reservation!.members!;
+    expect(members.map((m) => m.share)).toEqual([33.34, 33.33, 33.33]);
+  });
+
+  it("only the organizer sets shares; a hand edit switches to manual", async () => {
+    const poolId = (await guestListView(db, user.anna, listId))!.items[0].reservation!.poolId;
+    await setShare(db, user.ben, poolId, user.ben, "90"); // silently ignored: not the organizer
+    expect((await guestListView(db, user.ben, listId))!.items[0].reservation!.splitMode).toBe("auto");
+
+    await setShare(db, user.anna, poolId, user.cleo, "20");
+    const r = (await guestListView(db, user.anna, listId))!.items[0].reservation!;
+    expect(r.splitMode).toBe("manual");
+    expect(r.members!.map((m) => m.share)).toEqual([33.34, 33.33, 20]);
+    expect(await failure(setShare(db, user.anna, poolId, user.ben, "95"))).toMatchObject({
+      message: "The shares of a pool cannot add up to more than 100 %.",
+    });
+    expect(await failure(setShare(db, user.anna, poolId, user.ben, "0"))).toBeInstanceOf(UserError);
+
+    await setSplitMode(db, user.anna, poolId, "auto"); // back to the equal split
+    expect((await guestListView(db, user.anna, listId))!.items[0].reservation!.members!.map((m) => m.share)).toEqual([33.34, 33.33, 33.33]);
+  });
+
+  it("the organizer cannot leave while others remain; a member can", async () => {
+    const poolId = (await guestListView(db, user.anna, listId))!.items[0].reservation!.poolId;
+    expect(await failure(leavePool(db, user.anna, poolId))).toMatchObject({ message: "transfer the organizer role first" });
+    await leavePool(db, user.cleo, poolId);
+    expect((await guestListView(db, user.anna, listId))!.items[0].reservation!.members!.map((m) => m.share)).toEqual([50, 50]);
+  });
+});
+
+describe("received gifts", () => {
+  it("clears the item, tells the owner who contributed, and hides it from guests", async () => {
+    await markItemReceived(db, user.owner, ids.bike);
+
+    const owner = await ownerListView(db, user.owner, listId);
+    expect(owner!.items.map((i) => i.name)).toEqual(["Book"]);
+    expect(owner!.received).toMatchObject([{ id: ids.bike, name: "Bike", contributors: ["Anna Guest", "Ben Guest"] }]);
+    expect(JSON.stringify(owner)).not.toMatch(/share|percent|\d{2}\.\d{2}%/);
+
+    const guest = await guestListView(db, user.ben, listId);
+    expect(guest!.items.map((i) => i.name)).toEqual(["Book"]);
+    expect(await failure(markItemReceived(db, user.anna, ids.book))).toBeInstanceOf(UserError);
+  });
+});
+
+describe("leaving and revoking", () => {
+  it("a guest leaves the list; a revoked link stops working but members stay", async () => {
+    await leaveList(db, user.cleo, listId);
+    expect(await listRole(db, user.cleo, listId)).toBeNull();
+
+    const links = (await ownerListView(db, user.owner, listId))!.links;
+    expect(links).toMatchObject([{ token, status: "pending", canReserve: true }]);
+    await revokeShareLink(db, user.owner, links[0].id);
+    expect(await publicListByToken(db, token)).toBeNull();
+    expect(await failure(acceptShare(db, user.outsider, token))).toBeInstanceOf(UserError);
+    expect(await listRole(db, user.ben, listId)).toBe("guest");
+  });
+});

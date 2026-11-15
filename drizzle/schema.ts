@@ -43,6 +43,9 @@ export const reservationStatusEnum = pgEnum("reservation_status", [
 
 export const joinModeEnum = pgEnum("join_mode", ["open", "approval_required"]);
 
+// `auto`: equal split maintained by the database; `manual`: only the organizer sets the shares.
+export const poolSplitModeEnum = pgEnum("pool_split_mode", ["auto", "manual"]);
+
 export const joinRequestStatusEnum = pgEnum("join_request_status", [
   "pending",
   "approved",
@@ -59,34 +62,110 @@ export const activityVisibilityEnum = pgEnum("activity_visibility", [
   "guest_only",
 ]);
 
-export const planTierEnum = pgEnum("plan_tier", ["free", "supporter"]);
-
 // ============================================================================
-// USERS
+// USERS & AUTHENTICATION (Better Auth)
 // ============================================================================
+// `users`, `sessions`, `accounts` and `verifications` are the Better Auth core
+// schema (see src/lib/auth.ts for the model/field mapping). Only the
+// `mochi_auth` role may touch the three auth tables; `mochi_app` reads `users`
+// through RLS and the `user_public_profiles` view.
 
-export const users = pgTable(
-  "users",
+export const users = pgTable("users", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  email: text("email").notNull().unique(),
+  emailVerified: boolean("email_verified").notNull().default(false),
+  displayName: text("display_name").notNull(),
+  image: text("image"),
+  createdAt: timestamp("created_at", { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date()),
+});
+
+export const sessions = pgTable(
+  "sessions",
   {
     id: uuid("id").defaultRandom().primaryKey(),
-    email: text("email").notNull().unique(),
-    displayName: text("display_name").notNull(),
-    oauthProvider: text("oauth_provider").notNull(),
-    oauthSubject: text("oauth_subject").notNull(),
-    plan: planTierEnum("plan").notNull().default("free"),
-    planRenewsAt: timestamp("plan_renews_at", { withTimezone: true }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    token: text("token").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    ipAddress: text("ip_address"),
+    userAgent: text("user_agent"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
-      .defaultNow(),
+      .defaultNow()
+      .$onUpdate(() => new Date()),
   },
   (table) => ({
-    uniqueOauthIdentity: uniqueIndex("uq_users_oauth_identity").on(
-      table.oauthProvider,
-      table.oauthSubject
+    userIdx: index("idx_sessions_user").on(table.userId),
+  })
+);
+
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    // Identity at the provider: (provider_id, account_id) is unique.
+    providerId: text("provider_id").notNull(),
+    accountId: text("account_id").notNull(),
+    // Provider tokens are never needed by the app and are discarded by a
+    // Better Auth database hook; the columns exist because the core schema has them.
+    accessToken: text("access_token"),
+    refreshToken: text("refresh_token"),
+    idToken: text("id_token"),
+    accessTokenExpiresAt: timestamp("access_token_expires_at", {
+      withTimezone: true,
+    }),
+    refreshTokenExpiresAt: timestamp("refresh_token_expires_at", {
+      withTimezone: true,
+    }),
+    scope: text("scope"),
+    password: text("password"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => ({
+    userIdx: index("idx_accounts_user").on(table.userId),
+    uniqueProviderAccount: uniqueIndex("uq_accounts_provider_account").on(
+      table.providerId,
+      table.accountId
     ),
+  })
+);
+
+export const verifications = pgTable(
+  "verifications",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    identifier: text("identifier").notNull(),
+    value: text("value").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => ({
+    identifierIdx: index("idx_verifications_identifier").on(table.identifier),
   })
 );
 
@@ -223,6 +302,7 @@ export const giftPools = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
     joinMode: joinModeEnum("join_mode").notNull().default("open"),
+    splitMode: poolSplitModeEnum("split_mode").notNull().default("auto"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -270,10 +350,11 @@ export const giftContributions = pgTable(
     contributorId: uuid("contributor_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
+    // NULL = the organizer has not assigned a share yet (manual split mode).
     sharePercentage: numeric("share_percentage", {
       precision: 5,
       scale: 2,
-    }).notNull(),
+    }),
     status: contributionStatusEnum("status").notNull().default("pending"),
     joinedAt: timestamp("joined_at", { withTimezone: true })
       .notNull()
@@ -292,9 +373,8 @@ export const giftContributions = pgTable(
       "chk_share_percentage_range",
       sql`${table.sharePercentage} > 0 AND ${table.sharePercentage} <= 100`
     ),
-    // NOTE: sum(share_percentage) <= 100 PER POOL is a cross-row rule and
-    // cannot be expressed as a CHECK constraint. Enforce in the application
-    // transaction that inserts/updates a contribution, or add a trigger.
+    // sum(share_percentage) <= 100 PER POOL is a cross-row rule: enforced by a
+    // deferred constraint trigger (see the pool_split_logic migration).
   })
 );
 
@@ -333,26 +413,3 @@ export const activityEvents = pgTable(
     ),
   })
 );
-
-// ============================================================================
-// BILLING (skeleton — see project notes §8)
-// ============================================================================
-
-export const subscriptions = pgTable("subscriptions", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  userId: uuid("user_id")
-    .notNull()
-    .unique()
-    .references(() => users.id, { onDelete: "cascade" }),
-  stripeCustomerId: text("stripe_customer_id"),
-  stripeSubscriptionId: text("stripe_subscription_id"),
-  status: text("status").notNull().default("inactive"),
-  currentPeriodEnd: timestamp("current_period_end", { withTimezone: true }),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
-});
-

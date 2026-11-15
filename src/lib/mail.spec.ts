@@ -1,0 +1,69 @@
+import { MailtrapClient } from "mailtrap";
+import { afterEach, expect, test, vi } from "vitest";
+import { createMailSender, type EnvGetter, type MailClient, type MailClientConfig } from "./mail";
+
+const env = (values: Record<string, string>): EnvGetter => ({ get: (k) => values[k] });
+const message = { to: "nina@example.test", subject: "Your link", text: "https://app.test/magic?token=secret-token-123" };
+
+afterEach(() => vi.restoreAllMocks());
+
+test("the real SDK can be imported as an ES module and constructed", () => {
+  expect(typeof MailtrapClient).toBe("function");
+  expect(new MailtrapClient({ token: "not-a-real-token" })).toBeInstanceOf(MailtrapClient);
+});
+
+test("without credentials the message is only logged (outside production)", async () => {
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  const factory = vi.fn();
+  await createMailSender(env({}), factory)(message);
+  expect(factory).not.toHaveBeenCalled();
+  expect(info).toHaveBeenCalledWith(expect.stringContaining("[mail:dev] to=nina@example.test"));
+});
+
+test("in production missing credentials are an error and nothing is logged", async () => {
+  const info = vi.spyOn(console, "info").mockImplementation(() => {});
+  await expect(createMailSender(env({ NODE_ENV: "production" }), vi.fn())(message)).rejects.toThrow(/must be set in production/);
+  expect(info).not.toHaveBeenCalled();
+});
+
+test("sends through the client with sender, recipient and category", async () => {
+  const send = vi.fn().mockResolvedValue({ success: true, message_ids: ["m1"] });
+  const factory = vi.fn((_: MailClientConfig): MailClient => ({ send }));
+  const sender = createMailSender(env({ MAILTRAP_API_TOKEN: "tok", MAILTRAP_FROM_EMAIL: "hello@mochi.test" }), factory);
+
+  await sender(message);
+  await sender(message);
+
+  expect(factory).toHaveBeenCalledTimes(1); // one client, reused
+  expect(factory).toHaveBeenCalledWith({ token: "tok", sandboxId: undefined });
+  expect(send).toHaveBeenCalledWith({
+    from: { email: "hello@mochi.test", name: "Mochi" },
+    to: [{ email: "nina@example.test" }],
+    subject: "Your link",
+    text: message.text,
+    category: "auth",
+  });
+});
+
+test("MAILTRAP_SANDBOX_ID switches the client to the Email Testing sandbox", async () => {
+  const factory = vi.fn((_: MailClientConfig): MailClient => ({ send: vi.fn().mockResolvedValue({ success: true }) }));
+  await createMailSender(
+    env({ MAILTRAP_API_TOKEN: "tok", MAILTRAP_FROM_EMAIL: "hello@mochi.test", MAILTRAP_SANDBOX_ID: "4242" }),
+    factory,
+  )(message);
+  expect(factory).toHaveBeenCalledWith({ token: "tok", sandboxId: 4242 });
+});
+
+test("a failure never leaks the token or the sign-in link", async () => {
+  const send = vi.fn().mockRejectedValue(new Error("Unauthorized"));
+  const sender = createMailSender(env({ MAILTRAP_API_TOKEN: "super-secret-api-token", MAILTRAP_FROM_EMAIL: "hello@mochi.test" }), () => ({ send }));
+  const error = await sender(message).catch((e: Error) => e);
+  expect(error).toBeInstanceOf(Error);
+  expect((error as Error).message).toBe("Mailtrap could not send the e-mail: Unauthorized");
+  expect((error as Error).message).not.toMatch(/super-secret-api-token|secret-token-123/);
+
+  const rejected = createMailSender(env({ MAILTRAP_API_TOKEN: "t", MAILTRAP_FROM_EMAIL: "a@b.test" }), () => ({
+    send: vi.fn().mockResolvedValue({ success: false, errors: ["domain not verified"] }),
+  }));
+  await expect(rejected(message)).rejects.toThrow("domain not verified");
+});

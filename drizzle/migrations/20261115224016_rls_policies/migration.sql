@@ -8,7 +8,7 @@
 --     therefore exempt, and SECURITY DEFINER helpers owned by `mochi_owner`
 --     read the base tables without RLS. This breaks the policy recursion
 --     (lists <-> list_shares, gift_pools <-> gift_contributions/join_requests).
---     `app_user` owns nothing, so RLS always applies to it.
+--     `mochi_app` owns nothing, so RLS always applies to it.
 --   * Every helper reads the caller from current_app_user_id(); the backend
 --     must run set_config('app.current_user_id', '<uuid>', true) at the start
 --     of every request-scoped transaction (see src/lib/db/context.ts).
@@ -188,7 +188,11 @@ ALTER TABLE gift_contributions ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
 ALTER TABLE activity_events    ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
-ALTER TABLE subscriptions      ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sessions           ENABLE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE accounts           ENABLE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE verifications      ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
 
 -- ----------------------------------------------------------------------------
@@ -330,9 +334,14 @@ CREATE POLICY activity_events_insert ON activity_events FOR INSERT
     );
 --> statement-breakpoint
 
--- ---- subscriptions ----
-CREATE POLICY subscriptions_select ON subscriptions FOR SELECT
-    USING (user_id = current_app_user_id());
+-- ---- Better Auth tables ----
+-- Only `mochi_auth` has any privilege on these tables; the policy is a second
+-- line of defence (mochi_app would see zero rows even if a GRANT slipped in).
+CREATE POLICY sessions_auth ON sessions TO mochi_auth USING (true) WITH CHECK (true);
+--> statement-breakpoint
+CREATE POLICY accounts_auth ON accounts TO mochi_auth USING (true) WITH CHECK (true);
+--> statement-breakpoint
+CREATE POLICY verifications_auth ON verifications TO mochi_auth USING (true) WITH CHECK (true);
 --> statement-breakpoint
 
 -- ----------------------------------------------------------------------------
@@ -434,6 +443,7 @@ DECLARE
     v_user uuid := current_app_user_id();
     v_share list_shares%ROWTYPE;
     v_existing list_shares%ROWTYPE;
+    v_email text;
 BEGIN
     IF v_user IS NULL THEN
         RAISE EXCEPTION 'authentication required' USING ERRCODE = '28000';
@@ -444,6 +454,16 @@ BEGIN
     FOR UPDATE;
     IF NOT FOUND THEN
         RAISE EXCEPTION 'invalid share token' USING ERRCODE = 'P0002';
+    END IF;
+
+    -- A targeted (e-mail) invitation can only be accepted by the invited
+    -- address. Better Auth only creates users with a verified e-mail. The error
+    -- is the generic one so it does not reveal that the token exists.
+    IF v_share.invited_email IS NOT NULL THEN
+        SELECT lower(email) INTO v_email FROM users WHERE id = v_user;
+        IF v_email IS DISTINCT FROM lower(v_share.invited_email) THEN
+            RAISE EXCEPTION 'invalid share token' USING ERRCODE = 'P0002';
+        END IF;
     END IF;
 
     IF EXISTS (SELECT 1 FROM lists WHERE id = v_share.list_id AND owner_id = v_user) THEN
@@ -517,25 +537,29 @@ $$;
 -- The role itself is created by docker/postgres/init/01-roles.sh (or by the
 -- platform in production). Grants are explicit per table: new tables get NO
 -- access until a migration grants it deliberately.
-GRANT USAGE ON SCHEMA public TO app_user;
+GRANT USAGE ON SCHEMA public TO mochi_app;
 --> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON
     lists, list_items, list_shares, reservations, gift_pools, join_requests,
     gift_contributions
-TO app_user;
+TO mochi_app;
 --> statement-breakpoint
-GRANT SELECT, INSERT ON activity_events TO app_user;
+GRANT SELECT, INSERT ON activity_events TO mochi_app;
 --> statement-breakpoint
--- users: never UPDATE plan/email/oauth columns from the app role.
-GRANT SELECT, INSERT ON users TO app_user;
+-- users: read-only for the app (rows limited by RLS); only the display name can
+-- be changed. Users are created/linked by Better Auth through `mochi_auth`.
+GRANT SELECT ON users TO mochi_app;
 --> statement-breakpoint
-GRANT UPDATE (display_name, updated_at) ON users TO app_user;
+GRANT UPDATE (display_name, updated_at) ON users TO mochi_app;
 --> statement-breakpoint
--- subscriptions are written by a separate trusted role (Stripe webhook).
-GRANT SELECT ON subscriptions TO app_user;
+
+-- Better Auth role: users + its own tables, nothing from the product tables.
+GRANT USAGE ON SCHEMA public TO mochi_auth;
+--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE, DELETE ON users, sessions, accounts, verifications TO mochi_auth;
 --> statement-breakpoint
 
 -- Functions: nothing is executable by PUBLIC; only the app role.
 REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
 --> statement-breakpoint
-GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO app_user;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO mochi_app;

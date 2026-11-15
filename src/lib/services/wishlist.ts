@@ -1,0 +1,460 @@
+/**
+ * Application services: every function takes the signed-in user's id and runs
+ * through `withUserContext`, so Postgres RLS is always the second line of defence.
+ *
+ * OWNER BLINDNESS AT THE QUERY LAYER: the *owner* functions below never read
+ * `reservations`, `gift_pools`, `gift_contributions` or `join_requests`. The
+ * *guest* functions are the only readers of that data. Do not merge the two
+ * and do not filter reservation columns in a serializer.
+ */
+import { randomBytes } from "node:crypto";
+import { sql } from "drizzle-orm";
+import type { Db } from "../db/client";
+import { withUserContext } from "../db/context";
+
+type Row = Record<string, unknown>;
+const rows = <T extends Row>(res: { rows: unknown[] }) => res.rows as T[];
+
+export class UserError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UserError";
+  }
+}
+
+/** PostgreSQL error code/message of the underlying driver error (Drizzle wraps it in `cause`). */
+const pgError = (e: unknown): { code?: string; message: string } => {
+  const cause = (e as { cause?: { code?: string; message?: string } })?.cause;
+  return { code: cause?.code, message: cause?.message ?? (e as Error)?.message ?? String(e) };
+};
+
+/** Maps database rule violations to messages that are safe to show. Anything unexpected is rethrown. */
+function translate(e: unknown): never {
+  const { code, message } = pgError(e);
+  if (code === "23505" && /uq_one_active_reservation/.test(message)) throw new UserError("Someone has just reserved this item.");
+  if (code === "23505") throw new UserError("That already exists.");
+  if (code === "42501" || /row-level security/.test(message)) throw new UserError("You are not allowed to do that.");
+  if (code === "P0001" || code === "P0002") throw new UserError(message);
+  if (code === "23514" && /exceed 100/.test(message)) throw new UserError("The shares of a pool cannot add up to more than 100 %.");
+  throw e;
+}
+
+// ----------------------------------------------------------------------------
+// Input validation
+// ----------------------------------------------------------------------------
+
+export interface ItemInput {
+  name: string;
+  description?: string;
+  url?: string;
+  price?: string;
+}
+
+export function cleanText(value: unknown, max: number): string | null {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text ? text.slice(0, max) : null;
+}
+
+/** Only http(s) links are accepted: a `javascript:` URL rendered as an href would be an XSS vector. */
+export function cleanUrl(value: unknown): string | null {
+  const text = cleanText(value, 2000);
+  if (!text) return null;
+  try {
+    const url = new URL(text);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function cleanPrice(value: unknown): string | null {
+  const text = cleanText(value, 20)?.replace(",", ".");
+  if (!text || !/^\d{1,8}(\.\d{1,2})?$/.test(text)) return null;
+  return text;
+}
+
+// ----------------------------------------------------------------------------
+// Lists (both roles)
+// ----------------------------------------------------------------------------
+
+export interface ListSummary {
+  id: string;
+  title: string;
+  description: string | null;
+  isOwner: boolean;
+}
+
+/** Lists the user owns or is a guest of. Ordered by title: never by anything that reservation activity could move. */
+export async function listMyLists(db: Db, userId: string): Promise<ListSummary[]> {
+  return withUserContext(db, userId, async (tx) =>
+    rows<{ id: string; title: string; description: string | null; is_owner: boolean }>(
+      await tx.execute(sql`
+        select id, title, description, owner_id = current_app_user_id() as is_owner
+        from lists order by lower(title), id`),
+    ).map((r) => ({ id: r.id, title: r.title, description: r.description, isOwner: r.is_owner })),
+  );
+}
+
+export async function createList(db: Db, userId: string, input: { title: unknown; description?: unknown }): Promise<string> {
+  const title = cleanText(input.title, 120);
+  if (!title) throw new UserError("Give the list a title.");
+  const description = cleanText(input.description, 1000);
+  return withUserContext(db, userId, async (tx) =>
+    rows<{ id: string }>(
+      await tx.execute(sql`insert into lists (owner_id, title, description)
+                           values (${userId}, ${title}, ${description}) returning id`),
+    )[0].id,
+  ).catch(translate);
+}
+
+/** Whether the caller owns the list, is a guest, or has no access (`null`). */
+export async function listRole(db: Db, userId: string, listId: string): Promise<"owner" | "guest" | null> {
+  return withUserContext(db, userId, async (tx) => {
+    const r = rows<{ is_owner: boolean }>(
+      await tx.execute(sql`select owner_id = current_app_user_id() as is_owner from lists where id = ${listId}`),
+    )[0];
+    return r ? (r.is_owner ? "owner" : "guest") : null;
+  });
+}
+
+// ----------------------------------------------------------------------------
+// OWNER VIEW: no reservation, pool or contribution tables are touched here.
+// ----------------------------------------------------------------------------
+
+export interface OwnerItem {
+  id: string;
+  name: string;
+  description: string | null;
+  url: string | null;
+  price: string | null;
+}
+export interface ReceivedItem {
+  id: string;
+  name: string;
+  clearedAt: string | null;
+  contributors: string[];
+}
+export interface ShareLink {
+  id: string;
+  token: string;
+  status: "pending" | "revoked";
+  canReserve: boolean;
+}
+export interface OwnerListView {
+  list: { id: string; title: string; description: string | null };
+  items: OwnerItem[];
+  received: ReceivedItem[];
+  links: ShareLink[];
+}
+
+export async function ownerListView(db: Db, userId: string, listId: string): Promise<OwnerListView | null> {
+  return withUserContext(db, userId, async (tx) => {
+    const list = rows<{ id: string; title: string; description: string | null }>(
+      await tx.execute(sql`select id, title, description from lists where id = ${listId} and owner_id = ${userId}`),
+    )[0];
+    if (!list) return null;
+
+    const items = rows<{ id: string; name: string; description: string | null; url: string | null; price: string | null }>(
+      await tx.execute(sql`
+        select id, name, description, url, price::text as price
+        from list_items where list_id = ${listId} and not is_cleared
+        order by created_at, id`),
+    );
+
+    // Received gifts: the contributor names come from the owner-safe event written by mark_item_received().
+    const received = rows<{ id: string; name: string; cleared_at: string | null; contributors: unknown }>(
+      await tx.execute(sql`
+        select i.id, i.name, i.cleared_at::text as cleared_at,
+               (select e.metadata -> 'contributors' from activity_events e
+                 where e.item_id = i.id and e.event_type = 'item_received' order by e.created_at desc, e.id limit 1) as contributors
+        from list_items i where i.list_id = ${listId} and i.is_cleared
+        order by i.cleared_at desc, i.id`),
+    ).map((r) => ({
+      id: r.id,
+      name: r.name,
+      clearedAt: r.cleared_at,
+      contributors: Array.isArray(r.contributors) ? (r.contributors as string[]) : [],
+    }));
+
+    const links = rows<{ id: string; token: string; status: "pending" | "revoked"; can_reserve: boolean }>(
+      await tx.execute(sql`
+        select id, token, status, can_reserve from list_shares
+        where list_id = ${listId} and user_id is null and invited_email is null
+        order by created_at, id`),
+    ).map((r) => ({ id: r.id, token: r.token, status: r.status, canReserve: r.can_reserve }));
+
+    return {
+      list,
+      items: items.map((r) => ({ id: r.id, name: r.name, description: r.description, url: r.url, price: r.price })),
+      received,
+      links,
+    };
+  });
+}
+
+export async function addItem(db: Db, userId: string, listId: string, input: Record<string, unknown>): Promise<void> {
+  const name = cleanText(input.name, 160);
+  if (!name) throw new UserError("Give the item a name.");
+  await withUserContext(db, userId, (tx) =>
+    tx.execute(sql`
+      insert into list_items (list_id, name, description, url, price)
+      values (${listId}, ${name}, ${cleanText(input.description, 1000)}, ${cleanUrl(input.url)}, ${cleanPrice(input.price)})`),
+  ).catch(translate);
+}
+
+export async function removeItem(db: Db, userId: string, itemId: string): Promise<void> {
+  await withUserContext(db, userId, (tx) => tx.execute(sql`delete from list_items where id = ${itemId}`)).catch(translate);
+}
+
+export async function markItemReceived(db: Db, userId: string, itemId: string): Promise<void> {
+  await withUserContext(db, userId, (tx) => tx.execute(sql`select mark_item_received(${itemId})`)).catch(translate);
+}
+
+/** A new reusable share link. 256 random bits, url-safe. */
+export async function createShareLink(db: Db, userId: string, listId: string): Promise<string> {
+  const token = randomBytes(32).toString("base64url");
+  await withUserContext(db, userId, (tx) =>
+    tx.execute(sql`insert into list_shares (list_id, token) values (${listId}, ${token})`),
+  ).catch(translate);
+  return token;
+}
+
+export async function revokeShareLink(db: Db, userId: string, linkId: string): Promise<void> {
+  await withUserContext(db, userId, (tx) =>
+    tx.execute(sql`update list_shares set status = 'revoked', revoked_at = now()
+                   where id = ${linkId} and user_id is null and invited_email is null`),
+  ).catch(translate);
+}
+
+// ----------------------------------------------------------------------------
+// ANONYMOUS VIEW by share token: items only, never reservation data.
+// ----------------------------------------------------------------------------
+
+export interface PublicListView {
+  title: string;
+  description: string | null;
+  ownerName: string;
+  items: { id: string; name: string; description: string | null; url: string | null; price: string | null }[];
+}
+
+export async function publicListByToken(db: Db, token: string): Promise<PublicListView | null> {
+  if (!token || token.length > 200) return null;
+  return withUserContext(db, null, async (tx) => {
+    const list = rows<{ title: string; description: string | null; owner_display_name: string }>(
+      await tx.execute(sql`select title, description, owner_display_name from guest_view_list_by_token(${token})`),
+    )[0];
+    if (!list) return null;
+    const items = rows<{ id: string; name: string; description: string | null; url: string | null; price: string | null }>(
+      await tx.execute(sql`select id, name, description, url, price::text as price from guest_view_items_by_token(${token})`),
+    );
+    return { title: list.title, description: list.description, ownerName: list.owner_display_name, items };
+  });
+}
+
+/** Joins the list behind a share link (signed-in users only). Returns the list id. */
+export async function acceptShare(db: Db, userId: string, token: string): Promise<string> {
+  return withUserContext(db, userId, async (tx) =>
+    rows<{ list_id: string }>(await tx.execute(sql`select accept_share_token(${token}) as list_id`))[0].list_id,
+  ).catch((e) => {
+    if (pgError(e).message === "owner of the list") throw new UserError("This is your own list.");
+    if (/invalid share token/.test(pgError(e).message)) throw new UserError("This link is not valid any more.");
+    return translate(e);
+  });
+}
+
+export async function leaveList(db: Db, userId: string, listId: string): Promise<void> {
+  await withUserContext(db, userId, (tx) => tx.execute(sql`select leave_list(${listId})`)).catch(translate);
+}
+
+// ----------------------------------------------------------------------------
+// GUEST VIEW: the only reader of reservations, pools and contributions.
+// ----------------------------------------------------------------------------
+
+export interface PoolMember {
+  userId: string;
+  name: string;
+  share: number | null;
+  isOrganizer: boolean;
+}
+export interface PoolRequest {
+  id: string;
+  userId: string;
+  name: string;
+}
+export interface GuestItem {
+  id: string;
+  name: string;
+  description: string | null;
+  url: string | null;
+  price: string | null;
+  /** null = available */
+  reservation: null | {
+    poolId: string;
+    joinMode: "open" | "approval_required";
+    splitMode: "auto" | "manual";
+    role: "organizer" | "member" | null;
+    hasPendingRequest: boolean;
+    /** The organizer approved the request: the guest can now join. */
+    hasApprovedRequest: boolean;
+    /** Only members see who is in the pool and the shares; everybody else sees that it is reserved. */
+    members: PoolMember[] | null;
+    requests: PoolRequest[];
+  };
+}
+export interface GuestListView {
+  list: { id: string; title: string; description: string | null; ownerName: string };
+  canReserve: boolean;
+  items: GuestItem[];
+}
+
+export async function guestListView(db: Db, userId: string, listId: string): Promise<GuestListView | null> {
+  return withUserContext(db, userId, async (tx) => {
+    const list = rows<{ id: string; title: string; description: string | null; owner_name: string | null; can_reserve: boolean }>(
+      await tx.execute(sql`
+        select l.id, l.title, l.description,
+               (select display_name from user_public_profiles where id = l.owner_id) as owner_name,
+               coalesce((select s.can_reserve from list_shares s
+                          where s.list_id = l.id and s.user_id = ${userId} and s.status = 'accepted'), false) as can_reserve
+        from lists l where l.id = ${listId} and l.owner_id <> ${userId}`),
+    )[0];
+    if (!list) return null;
+
+    const items = rows<{
+      id: string; name: string; description: string | null; url: string | null; price: string | null;
+      pool_id: string | null; join_mode: "open" | "approval_required" | null; split_mode: "auto" | "manual" | null;
+      is_organizer: boolean | null; is_member: boolean | null; has_request: boolean | null; has_approved: boolean | null;
+    }>(
+      await tx.execute(sql`
+        select i.id, i.name, i.description, i.url, i.price::text as price,
+               p.id as pool_id, p.join_mode, p.split_mode,
+               p.organizer_id = ${userId} as is_organizer,
+               exists (select 1 from gift_contributions c where c.pool_id = p.id and c.contributor_id = ${userId}) as is_member,
+               exists (select 1 from join_requests jr where jr.pool_id = p.id and jr.user_id = ${userId} and jr.status = 'pending') as has_request,
+               exists (select 1 from join_requests jr where jr.pool_id = p.id and jr.user_id = ${userId} and jr.status = 'approved') as has_approved
+        from list_items i
+        left join reservations r on r.item_id = i.id and r.status = 'active'
+        left join gift_pools p on p.reservation_id = r.id
+        where i.list_id = ${listId} and not i.is_cleared
+        order by i.created_at, i.id`),
+    );
+
+    const memberPools = items.filter((i) => i.pool_id && i.is_member).map((i) => i.pool_id as string);
+    const members = new Map<string, PoolMember[]>();
+    const requests = new Map<string, PoolRequest[]>();
+    if (memberPools.length > 0) {
+      const poolIds = sql.join(memberPools.map((p) => sql`${p}`), sql`, `);
+      for (const m of rows<{ pool_id: string; user_id: string; name: string; share: number | null; is_organizer: boolean }>(
+        await tx.execute(sql`
+          select c.pool_id, c.contributor_id as user_id, u.display_name as name, c.share_percentage::float as share,
+                 p.organizer_id = c.contributor_id as is_organizer
+          from gift_contributions c
+          join gift_pools p on p.id = c.pool_id
+          join user_public_profiles u on u.id = c.contributor_id
+          where c.pool_id in (${poolIds})
+          order by (p.organizer_id = c.contributor_id) desc, c.joined_at, c.id`),
+      )) {
+        members.set(m.pool_id, [...(members.get(m.pool_id) ?? []), { userId: m.user_id, name: m.name, share: m.share, isOrganizer: m.is_organizer }]);
+      }
+      // join requests are visible to the organizer only (RLS)
+      for (const r of rows<{ id: string; pool_id: string; user_id: string; name: string }>(
+        await tx.execute(sql`
+          select jr.id, jr.pool_id, jr.user_id, u.display_name as name
+          from join_requests jr join user_public_profiles u on u.id = jr.user_id
+          where jr.pool_id in (${poolIds}) and jr.status = 'pending' order by jr.created_at, jr.id`),
+      )) {
+        requests.set(r.pool_id, [...(requests.get(r.pool_id) ?? []), { id: r.id, userId: r.user_id, name: r.name }]);
+      }
+    }
+
+    return {
+      list: { id: list.id, title: list.title, description: list.description, ownerName: list.owner_name ?? "" },
+      canReserve: list.can_reserve,
+      items: items.map((i) => ({
+        id: i.id,
+        name: i.name,
+        description: i.description,
+        url: i.url,
+        price: i.price,
+        reservation: i.pool_id
+          ? {
+              poolId: i.pool_id,
+              joinMode: i.join_mode!,
+              splitMode: i.split_mode!,
+              role: i.is_organizer ? "organizer" : i.is_member ? "member" : null,
+              hasPendingRequest: !!i.has_request,
+              hasApprovedRequest: !!i.has_approved,
+              members: i.is_member ? (members.get(i.pool_id) ?? []) : null,
+              requests: i.is_organizer ? (requests.get(i.pool_id) ?? []) : [],
+            }
+          : null,
+      })),
+    };
+  });
+}
+
+/** Reserves an item: reservation + gift pool + the reserver as organizer, in one transaction. */
+export async function reserveItem(db: Db, userId: string, itemId: string): Promise<void> {
+  await withUserContext(db, userId, async (tx) => {
+    const reservationId = rows<{ id: string }>(
+      await tx.execute(sql`insert into reservations (item_id, reserved_by) values (${itemId}, ${userId}) returning id`),
+    )[0].id;
+    const poolId = rows<{ id: string }>(
+      await tx.execute(sql`insert into gift_pools (reservation_id, organizer_id) values (${reservationId}, ${userId}) returning id`),
+    )[0].id;
+    await tx.execute(sql`insert into gift_contributions (pool_id, contributor_id) values (${poolId}, ${userId})`);
+  }).catch(translate);
+}
+
+/** Joins an open pool, or asks to join an approval-required one. */
+export async function joinPool(db: Db, userId: string, poolId: string): Promise<"joined" | "requested"> {
+  return withUserContext(db, userId, async (tx) => {
+    const pool = rows<{ join_mode: "open" | "approval_required" }>(
+      await tx.execute(sql`select join_mode from gift_pools where id = ${poolId}`),
+    )[0];
+    if (!pool) throw new UserError("This gift is no longer available.");
+    const approved = rows(
+      await tx.execute(sql`select 1 from join_requests where pool_id = ${poolId} and user_id = ${userId} and status = 'approved'`),
+    ).length > 0;
+    if (pool.join_mode === "open" || approved) {
+      await tx.execute(sql`insert into gift_contributions (pool_id, contributor_id) values (${poolId}, ${userId})`);
+      return "joined" as const;
+    }
+    await tx.execute(sql`insert into join_requests (pool_id, user_id) values (${poolId}, ${userId})`);
+    return "requested" as const;
+  }).catch(translate);
+}
+
+export async function leavePool(db: Db, userId: string, poolId: string): Promise<void> {
+  await withUserContext(db, userId, (tx) => tx.execute(sql`select leave_pool(${poolId})`)).catch(translate);
+}
+
+// ---- organizer controls (RLS lets only the organizer through) ----
+
+export async function setJoinMode(db: Db, userId: string, poolId: string, mode: "open" | "approval_required"): Promise<void> {
+  await withUserContext(db, userId, (tx) => tx.execute(sql`update gift_pools set join_mode = ${mode} where id = ${poolId}`)).catch(translate);
+}
+
+export async function setSplitMode(db: Db, userId: string, poolId: string, mode: "auto" | "manual"): Promise<void> {
+  await withUserContext(db, userId, (tx) => tx.execute(sql`update gift_pools set split_mode = ${mode} where id = ${poolId}`)).catch(translate);
+}
+
+export async function setShare(db: Db, userId: string, poolId: string, contributorId: string, percent: unknown): Promise<void> {
+  const value = typeof percent === "string" ? Number(percent.replace(",", ".")) : Number(percent);
+  if (!Number.isFinite(value) || value <= 0 || value > 100) throw new UserError("A share must be between 0 and 100 %.");
+  await withUserContext(db, userId, (tx) =>
+    tx.execute(sql`update gift_contributions set share_percentage = ${value.toFixed(2)}
+                   where pool_id = ${poolId} and contributor_id = ${contributorId}`),
+  ).catch(translate);
+}
+
+export async function transferOrganizer(db: Db, userId: string, poolId: string, newOrganizerId: string): Promise<void> {
+  await withUserContext(db, userId, (tx) => tx.execute(sql`update gift_pools set organizer_id = ${newOrganizerId} where id = ${poolId}`)).catch(translate);
+}
+
+/** Approves (and adds the requester to the pool) or declines a join request. */
+export async function decideJoinRequest(db: Db, userId: string, requestId: string, approve: boolean): Promise<void> {
+  await withUserContext(db, userId, async (tx) => {
+    await tx.execute(sql`update join_requests set status = ${approve ? "approved" : "declined"}, decided_at = now()
+                         where id = ${requestId} and status = 'pending'`);
+  }).catch(translate);
+}

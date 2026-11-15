@@ -3,7 +3,7 @@ import * as schema from "./schema";
 
 /**
  * Drizzle v1 relations. The foreign-key side holds `from`; one-to-one links
- * (reservation <-> gift pool, user <-> subscription) are declared on the side
+ * (reservation <-> gift pool) are declared on the side
  * that owns the foreign key and mirrored with `r.one` on the other side.
  *
  * NOTE: these relations are a typing/query convenience only. Owner/guest
@@ -24,10 +24,6 @@ export const relations = defineRelations(schema, (r) => ({
     contributions: r.many.giftContributions({
       from: r.users.id,
       to: r.giftContributions.contributorId,
-    }),
-    subscription: r.one.subscriptions({
-      from: r.users.id,
-      to: r.subscriptions.userId,
     }),
   },
   lists: {
@@ -101,8 +97,5 @@ export const relations = defineRelations(schema, (r) => ({
       from: r.activityEvents.itemId,
       to: r.listItems.id,
     }),
-  },
-  subscriptions: {
-    user: r.one.users({ from: r.subscriptions.userId, to: r.users.id }),
   },
 }));

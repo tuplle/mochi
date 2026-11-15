@@ -8,36 +8,29 @@
  * anonymous. The central invariant: the list owner never sees reservations,
  * pools, contributions or guest-only activity, and no side channel leaks them.
  */
-import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import dotenv from "dotenv";
 import { sql } from "drizzle-orm";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../../src/lib/db/client";
 import { withUserContext } from "../../src/lib/db/context";
+import { resetTestDb, testUrls } from "../helpers/db";
 
-dotenv.config({ quiet: true });
+const urls = testUrls();
 
-const APP_URL = process.env.DATABASE_URL_TEST;
-const MIGRATOR_URL = process.env.DATABASE_URL_TEST_MIGRATOR;
-if (!APP_URL || !MIGRATOR_URL) {
-  throw new Error("DATABASE_URL_TEST and DATABASE_URL_TEST_MIGRATOR must be set (see .env.example)");
-}
-if (!APP_URL.endsWith("/mochi_test") || !MIGRATOR_URL.endsWith("/mochi_test")) {
-  throw new Error("refusing to run: test URLs must point at the mochi_test database");
-}
-
-const owner = new Pool({ connectionString: MIGRATOR_URL }); // schema owner: bypasses RLS, used for seeding/inspection
-const { db, pool: appPool } = createDb(APP_URL);
+const owner = new Pool({ connectionString: urls.migrator }); // schema owner: bypasses RLS, used for seeding/inspection
+const authPool = new Pool({ connectionString: urls.auth }); // Better Auth role
+const { db, pool: appPool } = createDb(urls.app); // application role (mochi_app)
 
 const id = {
   owner: randomUUID(),
   g1: randomUUID(), // reserver / organizer
   g2: randomUUID(), // guest, joins the pool
   g3: randomUUID(), // guest without can_reserve
+  g4: randomUUID(), // late joiner (joins the pool, then leaves the list)
   x: randomUUID(), // outsider
   newbie: randomUUID(), // joins through a link
+  invitee: randomUUID(), // joins through a targeted e-mail invitation
   list: randomUUID(),
   itemReserved: randomUUID(),
   itemFree: randomUUID(),
@@ -70,26 +63,23 @@ let reservationId: string;
 let poolId: string;
 
 beforeAll(async () => {
-  await asAdmin("DROP SCHEMA IF EXISTS drizzle CASCADE");
-  await asAdmin("DROP SCHEMA IF EXISTS public CASCADE");
-  await asAdmin("CREATE SCHEMA public");
-  execFileSync("npx", ["drizzle-kit", "migrate"], {
-    env: { ...process.env, DATABASE_URL_MIGRATOR: MIGRATOR_URL },
-    stdio: "pipe",
-  });
+  await resetTestDb(urls.migrator);
 
   for (const [key, name] of [
     ["owner", "Olga Owner"],
     ["g1", "Gita Guest"],
     ["g2", "Gabo Guest"],
     ["g3", "Gero ViewOnly"],
+    ["g4", "Gus Late"],
     ["x", "Xena Outsider"],
     ["newbie", "Nina Newbie"],
+    ["invitee", "Ivo Invitee"],
   ] as const) {
-    await asAdmin(
-      "INSERT INTO users (id, email, display_name, oauth_provider, oauth_subject) VALUES ($1,$2,$3,'test',$4)",
-      [id[key], `${key}@example.test`, name, id[key]],
-    );
+    await asAdmin("INSERT INTO users (id, email, email_verified, display_name) VALUES ($1,$2,true,$3)", [
+      id[key],
+      `${key}@example.test`,
+      name,
+    ]);
   }
   await asAdmin("INSERT INTO lists (id, owner_id, title) VALUES ($1,$2,'Birthday')", [id.list, id.owner]);
   await asAdmin(
@@ -103,6 +93,7 @@ beforeAll(async () => {
     [id.g1, true],
     [id.g2, true],
     [id.g3, false],
+    [id.g4, true],
   ] as const) {
     await asAdmin(
       "INSERT INTO list_shares (list_id, token, user_id, status, can_reserve, accepted_at) VALUES ($1,$2,$3,'accepted',$4,now())",
@@ -125,10 +116,7 @@ beforeAll(async () => {
       `insert into gift_pools (reservation_id, organizer_id) values ('${reservationId}','${id.g1}') returning id`,
     )
   )[0].id as string;
-  await q(
-    id.g1,
-    `insert into gift_contributions (pool_id, contributor_id, share_percentage) values ('${poolId}','${id.g1}',60)`,
-  );
+  await q(id.g1, `insert into gift_contributions (pool_id, contributor_id) values ('${poolId}','${id.g1}')`);
   await q(
     id.g1,
     `insert into activity_events (list_id, actor_id, item_id, event_type, visibility_scope)
@@ -143,6 +131,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await appPool.end();
+  await authPool.end();
   await owner.end();
 });
 
@@ -251,42 +240,137 @@ describe("accepted guests", () => {
   });
 });
 
-describe("gift pool rules", () => {
-  it("an open pool lets a guest add their own contribution", async () => {
-    await q(id.g2, `insert into gift_contributions (pool_id, contributor_id, share_percentage) values ('${poolId}','${id.g2}',30)`);
-    expect(await count(id.g2, "gift_contributions")).toBe(2); // now a member: sees everyone
-    expect(await count(id.g1, "gift_contributions")).toBe(2);
+/** contributor -> share (number, or null while the organizer has not assigned one) as seen by `as`. */
+const shares = async (as: string) =>
+  Object.fromEntries(
+    (await q(as, "select contributor_id, share_percentage::float as s from gift_contributions")).map((r) => [
+      r.contributor_id,
+      r.s,
+    ]),
+  );
+const poolMode = async (as: string) => (await q(as, "select split_mode, join_mode, organizer_id from gift_pools"))[0];
+
+describe("gift pool: split, joining, organizer, leaving", () => {
+  it("a new pool is 100 % the organizer's; members cannot choose their own share", async () => {
+    expect(await shares(id.g1)).toEqual({ [id.g1]: 100 });
+    expect((await poolMode(id.g1)).split_mode).toBe("auto");
+    expect(
+      await failure(q(id.g2, `insert into gift_contributions (pool_id, contributor_id, share_percentage) values ('${poolId}','${id.g2}',30)`)),
+    ).toMatch(/row-level security/);
+  });
+
+  it("joining an open pool splits equally", async () => {
+    await q(id.g2, `insert into gift_contributions (pool_id, contributor_id) values ('${poolId}','${id.g2}')`);
+    expect(await shares(id.g2)).toEqual({ [id.g1]: 50, [id.g2]: 50 });
     expect(await count(id.owner, "gift_contributions")).toBe(0);
   });
 
-  it("percentages of a pool cannot exceed 100", async () => {
-    // 60 + 30 already; a guest raising theirs to 50 would make 110
-    expect(
-      await failure(q(id.g2, `update gift_contributions set share_percentage = 50 where contributor_id = '${id.g2}'`)),
-    ).toMatch(/must not exceed 100/);
-  });
-
-  it("an approval-required pool rejects a contribution without an approved request", async () => {
+  it("an approval-required pool needs an approved request; three members: the organizer takes the remainder", async () => {
     await q(id.g1, `update gift_pools set join_mode = 'approval_required' where id = '${poolId}'`);
     expect(
-      await failure(q(id.g3, `insert into gift_contributions (pool_id, contributor_id, share_percentage) values ('${poolId}','${id.g3}',5)`)),
+      await failure(q(id.g3, `insert into gift_contributions (pool_id, contributor_id) values ('${poolId}','${id.g3}')`)),
     ).toMatch(/row-level security/);
     await q(id.g3, `insert into join_requests (pool_id, user_id) values ('${poolId}','${id.g3}')`);
     expect(await count(id.owner, "join_requests")).toBe(0);
     await q(id.g1, `update join_requests set status = 'approved', decided_at = now() where user_id = '${id.g3}'`);
-    await q(id.g3, `insert into gift_contributions (pool_id, contributor_id, share_percentage) values ('${poolId}','${id.g3}',5)`);
-    expect(await count(id.g3, "gift_contributions")).toBe(3);
+    await q(id.g3, `insert into gift_contributions (pool_id, contributor_id) values ('${poolId}','${id.g3}')`);
+
+    const s3 = await shares(id.g3);
+    expect(s3).toEqual({ [id.g1]: 33.34, [id.g2]: 33.33, [id.g3]: 33.33 });
+    expect(Object.values(s3).reduce((a, b) => (a ?? 0) + (b ?? 0), 0)).toBeCloseTo(100, 5);
   });
 
-  it("the organizer role can be transferred only to a pool member", async () => {
+  it("members cannot change shares, and the organizer cannot re-assign a row to someone else", async () => {
+    await q(id.g2, `update gift_contributions set share_percentage = 90 where contributor_id = '${id.g2}'`);
+    expect(await shares(id.g2)).toEqual({ [id.g1]: 33.34, [id.g2]: 33.33, [id.g3]: 33.33 });
+    expect((await poolMode(id.g2)).split_mode).toBe("auto");
+    expect(
+      await failure(q(id.g1, `update gift_contributions set contributor_id = '${id.g4}' where contributor_id = '${id.g3}'`)),
+    ).toMatch(/permission denied/);
+  });
+
+  it("editing a share by hand switches the pool to manual; the others keep their values", async () => {
+    await q(id.g1, `update gift_contributions set share_percentage = 20 where contributor_id = '${id.g3}'`);
+    expect((await poolMode(id.g1)).split_mode).toBe("manual");
+    expect(await shares(id.g1)).toEqual({ [id.g1]: 33.34, [id.g2]: 33.33, [id.g3]: 20 });
+    await q(id.g1, `update gift_contributions set share_percentage = 30 where contributor_id = '${id.g2}'`);
+    await q(id.g1, `update gift_contributions set share_percentage = 50 where contributor_id = '${id.g1}'`);
+    expect(await shares(id.g1)).toEqual({ [id.g1]: 50, [id.g2]: 30, [id.g3]: 20 });
+  });
+
+  it("the total can never exceed 100 (checked at commit)", async () => {
+    expect(
+      await failure(q(id.g1, `update gift_contributions set share_percentage = 40 where contributor_id = '${id.g2}'`)),
+    ).toMatch(/must not exceed 100/);
+    expect(await shares(id.g1)).toEqual({ [id.g1]: 50, [id.g2]: 30, [id.g3]: 20 });
+  });
+
+  it("in manual mode a new member joins without a share and nobody else changes", async () => {
+    await q(id.g1, `update gift_pools set join_mode = 'open' where id = '${poolId}'`);
+    await q(id.g4, `insert into gift_contributions (pool_id, contributor_id) values ('${poolId}','${id.g4}')`);
+    expect(await shares(id.g4)).toEqual({ [id.g1]: 50, [id.g2]: 30, [id.g3]: 20, [id.g4]: null });
+    // the organizer makes room and assigns the new member's share
+    await q(id.g1, `update gift_contributions set share_percentage = 10 where contributor_id = '${id.g3}'`);
+    await q(id.g1, `update gift_contributions set share_percentage = 10 where contributor_id = '${id.g4}'`);
+    expect(await shares(id.g1)).toEqual({ [id.g1]: 50, [id.g2]: 30, [id.g3]: 10, [id.g4]: 10 });
+  });
+
+  it("switching back to auto discards the manual shares", async () => {
+    await q(id.g1, `update gift_pools set split_mode = 'auto' where id = '${poolId}'`);
+    expect(await shares(id.g1)).toEqual({ [id.g1]: 25, [id.g2]: 25, [id.g3]: 25, [id.g4]: 25 });
+  });
+
+  it("leaving a list drops the pool membership and the auto split follows; the organizer cannot leave first", async () => {
+    expect(await failure(q(id.g1, `select leave_list('${id.list}')`))).toMatch(/transfer the organizer role/);
+    await q(id.g4, `select leave_list('${id.list}')`);
+    expect(await shares(id.g1)).toEqual({ [id.g1]: 33.34, [id.g2]: 33.33, [id.g3]: 33.33 });
+    expect(await count(id.g4, "lists")).toBe(0);
+    expect(await count(id.g4, "list_shares")).toBe(0);
+    expect(await count(id.owner, "activity_events", "event_type = 'guest_left'")).toBe(1);
+    expect(await failure(q(id.g4, `select leave_list('${id.list}')`))).toMatch(/list not found/);
+  });
+
+  it("the organizer role moves only to a member, and the remainder moves with it", async () => {
     expect(await failure(q(id.g1, `update gift_pools set organizer_id = '${id.x}' where id = '${poolId}'`))).toMatch(
       /row-level security/,
     );
     await q(id.g1, `update gift_pools set organizer_id = '${id.g2}' where id = '${poolId}'`);
-    expect((await q(id.g2, "select organizer_id from gift_pools"))[0].organizer_id).toBe(id.g2);
+    expect(await shares(id.g2)).toEqual({ [id.g1]: 33.33, [id.g2]: 33.34, [id.g3]: 33.33 });
+    expect((await poolMode(id.g2)).organizer_id).toBe(id.g2);
     // the former organizer can no longer change the pool
-    await q(id.g1, `update gift_pools set join_mode = 'open' where id = '${poolId}'`);
-    expect((await q(id.g1, "select join_mode from gift_pools"))[0].join_mode).toBe("approval_required");
+    await q(id.g1, `update gift_pools set join_mode = 'approval_required' where id = '${poolId}'`);
+    expect((await poolMode(id.g1)).join_mode).toBe("open");
+  });
+
+  it("leaving a manual pool frees the share without touching the others", async () => {
+    await q(id.g2, `update gift_contributions set share_percentage = 30 where contributor_id = '${id.g3}'`);
+    await q(id.g2, `update gift_contributions set share_percentage = 30 where contributor_id = '${id.g1}'`);
+    await q(id.g2, `update gift_contributions set share_percentage = 40 where contributor_id = '${id.g2}'`);
+    await q(id.g3, `select leave_pool('${poolId}')`);
+    expect(await shares(id.g1)).toEqual({ [id.g1]: 30, [id.g2]: 40 }); // total 70: the freed 30 is simply unassigned
+    expect((await poolMode(id.g1)).split_mode).toBe("manual");
+  });
+
+  it("the organizer cannot leave while others remain; non-members cannot leave a pool", async () => {
+    expect(await failure(q(id.g2, `select leave_pool('${poolId}')`))).toMatch(/transfer the organizer role first/);
+    expect(await failure(q(id.x, `select leave_pool('${poolId}')`))).toMatch(/pool not found/);
+    expect(await failure(q(id.g3, `select leave_pool('${poolId}')`))).toMatch(/pool not found/);
+  });
+
+  it("a sole organizer leaving dissolves the pool and frees the item", async () => {
+    const res = await q(id.g2, `insert into reservations (item_id, reserved_by) values ('${id.itemFree}','${id.g2}') returning id`);
+    const pool2 = (
+      await q(id.g2, `insert into gift_pools (reservation_id, organizer_id) values ('${res[0].id}','${id.g2}') returning id`)
+    )[0].id;
+    await q(id.g2, `insert into gift_contributions (pool_id, contributor_id) values ('${pool2}','${id.g2}')`);
+    expect((await shares(id.g2))[id.g2]).toBe(100);
+
+    await q(id.g2, `select leave_pool('${pool2}')`);
+    expect(await count(id.g2, "gift_pools", `id = '${pool2}'`)).toBe(0);
+    expect((await q(id.g2, `select status from reservations where id = '${res[0].id}'`))[0].status).toBe("cancelled");
+    // the item can be reserved again
+    const again = await q(id.g1, `insert into reservations (item_id, reserved_by) values ('${id.itemFree}','${id.g1}') returning id`);
+    await q(id.g1, `update reservations set status = 'cancelled', cancelled_at = now() where id = '${again[0].id}'`);
   });
 });
 
@@ -301,7 +385,7 @@ describe("non-members and anonymous callers", () => {
   });
 
   it("an anonymous caller (no user context) sees nothing", async () => {
-    for (const t of ["users", "lists", "list_items", "list_shares", "reservations", "gift_pools", "gift_contributions", "activity_events", "subscriptions"]) {
+    for (const t of ["users", "lists", "list_items", "list_shares", "reservations", "gift_pools", "gift_contributions", "activity_events"]) {
       expect(await count(null, t), t).toBe(0);
     }
   });
@@ -335,25 +419,50 @@ describe("users and public profiles", () => {
     expect(await count(id.owner, "user_public_profiles")).toBe(4);
   });
 
-  it("app_user cannot grant themselves a plan or change their email", async () => {
-    expect(await failure(q(id.g1, `update users set plan = 'supporter' where id = '${id.g1}'`))).toMatch(/permission denied/);
+  it("mochi_app cannot change the e-mail or create users; it can rename itself", async () => {
     expect(await failure(q(id.g1, `update users set email = 'x@x.test' where id = '${id.g1}'`))).toMatch(/permission denied/);
-    await q(id.g1, `update users set display_name = 'Gita G.' where id = '${id.g1}'`);
-  });
-
-  it("a user can only create their own row, on the free plan", async () => {
+    expect(await failure(q(id.g1, `update users set email_verified = false where id = '${id.g1}'`))).toMatch(/permission denied/);
     const other = randomUUID();
     expect(
-      await failure(q(id.g1, `insert into users (id, email, display_name, oauth_provider, oauth_subject) values ('${other}','o@x.test','O','t','${other}')`)),
-    ).toMatch(/row-level security/);
-    const mine = randomUUID();
-    expect(
-      await failure(q(mine, `insert into users (id, email, display_name, oauth_provider, oauth_subject, plan) values ('${mine}','p@x.test','P','t','${mine}','supporter')`)),
-    ).toMatch(/row-level security/);
-    await q(mine, `insert into users (id, email, display_name, oauth_provider, oauth_subject) values ('${mine}','q@x.test','Q','t','${mine}')`);
-    // log-in lookup works without a user context
-    const found = await q(null, `select find_user_id_by_oauth('t','${mine}') as uid`);
-    expect(found[0].uid).toBe(mine);
+      await failure(q(other, `insert into users (id, email, display_name) values ('${other}','o@x.test','O')`)),
+    ).toMatch(/permission denied/);
+    await q(id.g1, `update users set display_name = 'Gita G.' where id = '${id.g1}'`);
+  });
+});
+
+describe("role isolation (Better Auth vs application)", () => {
+  const onAuth = async (text: string) => (await authPool.query(text)).rows as Row[];
+  const authFailure = async (text: string) => failure(authPool.query(text));
+
+  it("mochi_app cannot read or write sessions, accounts or verifications", async () => {
+    for (const t of ["sessions", "accounts", "verifications"]) {
+      expect(await failure(q(id.g1, `select * from ${t}`)), t).toMatch(/permission denied/);
+      expect(await failure(q(id.g1, `delete from ${t}`)), t).toMatch(/permission denied/);
+    }
+  });
+
+  it("mochi_auth works with users and the auth tables without a user context", async () => {
+    const uid = randomUUID();
+    await onAuth(`insert into users (id, email, email_verified, display_name) values ('${uid}','auth-${uid}@example.test',true,'Via Auth')`);
+    expect(await onAuth(`select display_name from users where id = '${uid}'`)).toEqual([{ display_name: "Via Auth" }]);
+    expect((await onAuth("select count(*)::int as n from users"))[0].n).toBeGreaterThanOrEqual(7); // sees all rows
+    await onAuth(
+      `insert into sessions (user_id, token, expires_at) values ('${uid}','tok-${uid}', now() + interval '1 day')`,
+    );
+    await onAuth(`insert into accounts (user_id, provider_id, account_id) values ('${uid}','google','sub-${uid}')`);
+    expect(await authFailure(`insert into accounts (user_id, provider_id, account_id) values ('${uid}','google','sub-${uid}')`)).toMatch(
+      /uq_accounts_provider_account/,
+    );
+    await onAuth(`insert into verifications (identifier, value, expires_at) values ('x','y', now() + interval '1 hour')`);
+    // the application role still cannot see that user's e-mail
+    expect(await count(id.g1, "users", `id = '${uid}'`)).toBe(0);
+  });
+
+  it("mochi_auth has no access to the product tables", async () => {
+    for (const t of ["lists", "list_items", "list_shares", "reservations", "gift_pools", "gift_contributions", "join_requests", "activity_events"]) {
+      expect(await authFailure(`select * from ${t}`), t).toMatch(/permission denied/);
+    }
+    expect(await authFailure(`select mark_item_received('${id.itemFree}')`)).toMatch(/permission denied/);
   });
 });
 
@@ -409,6 +518,26 @@ describe("share links (anonymous token path)", () => {
   });
 });
 
+describe("targeted e-mail invitations", () => {
+  const TOKEN = "mail-" + randomUUID().replace(/-/g, "");
+
+  it("only the invited (case-insensitive) e-mail can accept, and only once", async () => {
+    await q(
+      id.owner,
+      `insert into list_shares (list_id, token, invited_email) values ('${id.list}','${TOKEN}','Invitee@Example.TEST')`,
+    );
+    // not the invited address: generic error, nothing is claimed
+    expect(await failure(q(id.x, `select accept_share_token('${TOKEN}')`))).toMatch(/invalid share token/);
+    expect(await count(id.x, "lists")).toBe(0);
+    // the invited address
+    expect((await q(id.invitee, `select accept_share_token('${TOKEN}') as list_id`))[0].list_id).toBe(id.list);
+    expect(await count(id.invitee, "lists")).toBe(1);
+    // single use: the row is claimed, nobody else can use the token any more
+    expect(await failure(q(id.x, `select accept_share_token('${TOKEN}')`))).toMatch(/invalid share token/);
+    expect(await q(null, `select * from guest_view_list_by_token('${TOKEN}')`)).toEqual([]);
+  });
+});
+
 describe("owner marks an item as received", () => {
   it("fulfils the reservation and clears the item without telling the owner anything", async () => {
     const reserved = await q(id.owner, `select mark_item_received('${id.itemReserved}') as r`);
@@ -418,6 +547,15 @@ describe("owner marks an item as received", () => {
     expect(await count(id.owner, "list_items", "is_cleared")).toBe(3);
     expect(await count(id.owner, "reservations")).toBe(0);
     expect(await count(id.owner, "activity_events", "event_type = 'item_received'")).toBe(2);
+  });
+
+  it("tells the owner WHO contributed (names only, sorted), never the split", async () => {
+    const events = await q(id.owner, "select item_id, metadata from activity_events where event_type = 'item_received'");
+    const byItem = Object.fromEntries(events.map((e) => [e.item_id, e.metadata]));
+    // members at the end of the pool tests: the organizer and one more member
+    expect(byItem[id.itemReserved]).toEqual({ contributors: ["Gabo Guest", "Gita G."] });
+    expect(byItem[id.itemFree]).toEqual({ contributors: [] }); // same shape for an item nobody reserved
+    expect(JSON.stringify(events)).not.toMatch(/share|percent|%|\d{2}\.\d{2}/);
   });
 
   it("only the owner can do it", async () => {

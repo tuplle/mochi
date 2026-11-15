@@ -37,6 +37,9 @@
     "test.unit": "vitest run src --passWithNoTests",
     "test.unit.ui": "vitest --ui src",
     "test.rls": "vitest run tests/rls",
+    "test.auth": "vitest run tests/auth",
+    "test.integration": "vitest run tests --no-file-parallelism",
+    "test.e2e": "node tests/e2e/smoke.mjs",
     "qwik": "qwik"
   },
   "devDependencies": {
@@ -66,10 +69,12 @@
   "dependencies": {
     "@fastify/compress": "^6.2.1",
     "@fastify/static": "^10.1.2",
+    "better-auth": "^1.7.25",
     "daisyui": "^5.8.0",
     "dotenv": "^18.0.10",
     "fastify": "^5.8.5",
     "fastify-plugin": "^4.5.0",
+    "mailtrap": "^6.2.1",
     "pg": "^8.23.1"
   }
 }

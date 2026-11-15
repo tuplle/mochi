@@ -1,0 +1,111 @@
+import { component$ } from "@qwik.dev/core";
+import { Form, routeAction$, routeLoader$, useLocation, type DocumentHead } from "@qwik.dev/router";
+import { callAuth } from "~/lib/auth";
+import { getAuth } from "~/lib/auth.server";
+import { safeRedirectPath } from "~/lib/redirect";
+import { currentUserId, forwardSetCookies } from "~/lib/session";
+
+const baseURL = (ev: { env: { get(k: string): string | undefined } }) => ev.env.get("BETTER_AUTH_URL") ?? "";
+
+/** Which sign-in methods are configured, and where to go afterwards. */
+export const useLoginOptions = routeLoader$((ev) => {
+  const redirectTo = safeRedirectPath(ev.query.get("redirectTo"));
+  if (currentUserId(ev)) throw ev.redirect(302, redirectTo);
+  return {
+    redirectTo,
+    google: !!(ev.env.get("GOOGLE_CLIENT_ID") && ev.env.get("GOOGLE_CLIENT_SECRET")),
+    github: !!(ev.env.get("GITHUB_CLIENT_ID") && ev.env.get("GITHUB_CLIENT_SECRET")),
+  };
+});
+
+export const useMagicLink = routeAction$(async (data, ev) => {
+  const email = typeof data.email === "string" ? data.email.trim() : "";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false as const, message: "Enter a valid e-mail address." };
+  const redirectTo = safeRedirectPath(data.redirectTo);
+  try {
+    // through the handler, so the rate limiter applies (see callAuth)
+    const res = await callAuth(getAuth(ev.env), baseURL(ev), "/api/auth/sign-in/magic-link", { email, callbackURL: redirectTo }, ev.clientConn.ip ?? "");
+    if (res.status === 429) return { ok: false as const, message: "Too many requests. Try again in a minute." };
+    if (!res.ok) return { ok: false as const, message: "We could not send the link. Try again in a minute." };
+  } catch (error) {
+    console.error("magic link request failed:", (error as Error).message);
+    return { ok: false as const, message: "We could not send the link. Try again in a minute." };
+  }
+  // The same answer whether or not the address is known.
+  return { ok: true as const, message: "Check your inbox: the sign-in link is valid for 10 minutes." };
+});
+
+export const useSocialSignIn = routeAction$(async (data, ev) => {
+  const provider = data.provider === "github" ? "github" : data.provider === "google" ? "google" : null;
+  if (!provider) return { ok: false as const, message: "Unknown provider." };
+  const res = await callAuth(
+    getAuth(ev.env),
+    baseURL(ev),
+    "/api/auth/sign-in/social",
+    { provider, callbackURL: safeRedirectPath(data.redirectTo) },
+    ev.clientConn.ip ?? "",
+  );
+  if (res.status === 429) return { ok: false as const, message: "Too many requests. Try again in a minute." };
+  const { url } = (res.ok ? await res.json() : {}) as { url?: string };
+  if (!url) return { ok: false as const, message: "Sign-in is not available right now." };
+  forwardSetCookies(ev, res.headers); // the OAuth state cookie(s)
+  throw ev.redirect(302, url);
+});
+
+export default component$(() => {
+  const options = useLoginOptions();
+  const magic = useMagicLink();
+  const social = useSocialSignIn();
+  const loc = useLocation();
+
+  return (
+    <div class="card mx-auto max-w-md bg-base-100 shadow-sm">
+      <div class="card-body gap-4">
+        <h1 class="card-title text-2xl">Sign in</h1>
+        <p class="text-sm opacity-70">
+          {loc.url.searchParams.get("redirectTo")
+            ? "Sign in to continue. We will bring you right back."
+            : "We email you a link, no password needed."}
+        </p>
+
+        <Form action={magic} class="flex flex-col gap-3">
+          <input type="hidden" name="redirectTo" value={options.value.redirectTo} />
+          <label class="input w-full">
+            <span class="label">E-mail</span>
+            <input type="email" name="email" required autocomplete="email" placeholder="you@example.com" />
+          </label>
+          <button class="btn btn-primary">Email me a sign-in link</button>
+        </Form>
+
+        {magic.value && (
+          <div role="alert" class={magic.value.ok ? "alert alert-success" : "alert alert-error"}>
+            <span>{magic.value.message}</span>
+          </div>
+        )}
+
+        {(options.value.google || options.value.github) && <div class="divider my-0">or</div>}
+
+        <Form action={social} class="flex flex-col gap-2">
+          <input type="hidden" name="redirectTo" value={options.value.redirectTo} />
+          {options.value.google && (
+            <button class="btn" name="provider" value="google">
+              Continue with Google
+            </button>
+          )}
+          {options.value.github && (
+            <button class="btn" name="provider" value="github">
+              Continue with GitHub
+            </button>
+          )}
+        </Form>
+        {social.value && !social.value.ok && (
+          <div role="alert" class="alert alert-error">
+            <span>{social.value.message}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+});
+
+export const head: DocumentHead = { title: "Sign in · Mochi" };

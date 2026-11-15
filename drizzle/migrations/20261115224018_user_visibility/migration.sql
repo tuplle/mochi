@@ -3,7 +3,7 @@
 -- ============================================================================
 -- Rule: a user sees their OWN full profile row. For anyone connected through a
 -- shared list (owner, guest, or co-guest) they see ONLY id + display_name:
--- never email, OAuth identifiers or plan data.
+-- never email or account data.
 --
 --   1. RLS on `users` limits direct access to the caller's own row.
 --   2. `user_public_profiles` exposes (id, display_name) of connected users.
@@ -22,34 +22,13 @@ CREATE POLICY users_update_self ON users FOR UPDATE
     WITH CHECK (id = current_app_user_id());
 --> statement-breakpoint
 
--- Sign-up: the backend generates the new user's UUID first and runs the INSERT
--- in a transaction whose app.current_user_id is that UUID, so a user can only
--- ever create their own row, always on the free plan. (RETURNING also passes
--- the SELECT policy for the same reason.)
-CREATE POLICY users_insert ON users FOR INSERT
-    WITH CHECK (
-        id = current_app_user_id()
-        AND plan = 'free'
-        AND plan_renews_at IS NULL
-    );
+-- Sign-up and linking are done by Better Auth through the `mochi_auth` role,
+-- which has no user context before the user exists, so it gets a policy of its
+-- own. `mochi_app` has no INSERT privilege on users at all.
+CREATE POLICY users_auth ON users TO mochi_auth USING (true) WITH CHECK (true);
 --> statement-breakpoint
 
--- No DELETE policy: GDPR erasure is a deliberate backend routine.
-
--- Log-in needs to find an account by its OAuth identity before any user
--- context exists, so it goes through a narrow definer function.
-CREATE OR REPLACE FUNCTION find_user_id_by_oauth(p_provider text, p_subject text)
-RETURNS uuid
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public
-AS $$
-    SELECT id FROM users
-    WHERE oauth_provider = p_provider AND oauth_subject = p_subject;
-$$;
---> statement-breakpoint
-REVOKE EXECUTE ON FUNCTION find_user_id_by_oauth(text, text) FROM PUBLIC;
---> statement-breakpoint
-GRANT EXECUTE ON FUNCTION find_user_id_by_oauth(text, text) TO app_user;
---> statement-breakpoint
+-- No DELETE policy for mochi_app: GDPR erasure is a deliberate backend routine.
 
 CREATE OR REPLACE VIEW user_public_profiles
 WITH (security_barrier = true) AS
@@ -96,4 +75,4 @@ COMMENT ON VIEW user_public_profiles IS
     'Use this, not the users table, whenever the UI names another user.';
 --> statement-breakpoint
 
-GRANT SELECT ON user_public_profiles TO app_user;
+GRANT SELECT ON user_public_profiles TO mochi_app;

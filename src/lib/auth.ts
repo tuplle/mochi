@@ -1,0 +1,180 @@
+import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { magicLink } from "better-auth/plugins/magic-link";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+import * as schema from "../../drizzle/schema";
+import type { EnvGetter, MailSender } from "./mail";
+
+/**
+ * Better Auth owns sign-up, sign-in and sessions. It connects as the dedicated
+ * `mochi_auth` role, which can only touch `users`, `sessions`, `accounts` and
+ * `verifications`. The product tables are reached only through `mochi_app`
+ * with RLS, using `session.user.id` as the identity (see src/lib/db/context.ts).
+ */
+
+/** A user without a verified e-mail is never created: e-mail is our identity key for invitations and linking. */
+export function validateVerifiedEmail(data: { user: { email?: string | null; emailVerified?: boolean | null } }) {
+  if (!data.user.email || data.user.emailVerified !== true) {
+    return {
+      error: "email_not_verified",
+      errorDescription: "Your e-mail address must be verified by the sign-in provider.",
+    };
+  }
+}
+
+export function displayNameFromEmail(email: string): string {
+  return email.split("@")[0] || "Guest";
+}
+
+/** The app never uses provider tokens, so they are not stored (Better Auth would keep them unencrypted). */
+export function stripProviderTokens<T extends Record<string, unknown>>(account: T): T {
+  return {
+    ...account,
+    accessToken: null,
+    refreshToken: null,
+    idToken: null,
+    accessTokenExpiresAt: null,
+    refreshTokenExpiresAt: null,
+  };
+}
+
+export interface AuthConfig {
+  /** Connection string of the `mochi_auth` role. */
+  databaseUrl: string;
+  /** Public origin of the app, e.g. https://mochi.example.com */
+  baseURL: string;
+  secret: string;
+  sendMail: MailSender;
+  google?: { clientId: string; clientSecret: string };
+  github?: { clientId: string; clientSecret: string };
+}
+
+export function createAuth(config: AuthConfig) {
+  const pool = new Pool({ connectionString: config.databaseUrl });
+  const db = drizzle({ client: pool });
+
+  const auth = betterAuth({
+    appName: "Mochi",
+    baseURL: config.baseURL,
+    secret: config.secret,
+    basePath: "/api/auth",
+    trustedOrigins: [config.baseURL],
+
+    database: drizzleAdapter(db, {
+      provider: "pg",
+      schema: {
+        user: schema.users,
+        session: schema.sessions,
+        account: schema.accounts,
+        verification: schema.verifications,
+      },
+    }),
+
+    user: {
+      // The core `name` field is stored in `users.display_name`.
+      fields: { name: "displayName" },
+      validateUserInfo: validateVerifiedEmail,
+    },
+
+    // Same verified e-mail from another provider links to the existing user
+    // (Better Auth only does this when the provider confirms the e-mail).
+    // `trustedProviders` is deliberately NOT set: it would link unverified e-mails.
+    account: { accountLinking: { enabled: true } },
+
+    session: {
+      expiresIn: 60 * 60 * 24 * 30,
+      updateAge: 60 * 60 * 24,
+    },
+
+    advanced: {
+      database: { generateId: "uuid" },
+      // Better Auth skips the Origin/callbackURL checks implicitly when NODE_ENV=test.
+      // Never let that happen by accident: the checks are always on.
+      disableOriginCheck: false,
+    },
+    rateLimit: { enabled: true },
+
+    socialProviders: {
+      ...(config.google ? { google: config.google } : {}),
+      ...(config.github ? { github: config.github } : {}),
+    },
+
+    plugins: [
+      magicLink({
+        expiresIn: 60 * 10,
+        sendMagicLink: async ({ email, url }) => {
+          // Not awaited: the response time must not reveal whether sending worked or the user exists.
+          void config
+            .sendMail({
+              to: email,
+              subject: "Your Mochi sign-in link",
+              text: `Open this link to sign in to Mochi (valid for 10 minutes):\n\n${url}\n\nIf you did not ask for it, ignore this message.`,
+            })
+            .catch((error: unknown) => console.error("sending the sign-in e-mail failed:", (error as Error).message));
+        },
+      }),
+    ],
+
+    databaseHooks: {
+      user: {
+        create: {
+          before: async (user) => ({
+            data: { ...user, name: user.name || displayNameFromEmail(user.email) },
+          }),
+        },
+      },
+      account: {
+        create: {
+          before: async (account) => ({ data: stripProviderTokens(account) }),
+        },
+      },
+    },
+  });
+
+  return { auth, pool };
+}
+
+export type Auth = ReturnType<typeof createAuth>["auth"];
+
+/**
+ * Calls a Better Auth POST endpoint THROUGH `auth.handler`, as a browser would.
+ *
+ * Do not use `auth.api.signInMagicLink(...)` & co. for anything reachable by
+ * anonymous visitors: direct API calls skip the rate limiter (12 requests sent
+ * 12 e-mails in a test), so a form wired to them is an e-mail bomb. Going
+ * through the handler applies the rate limit and the Origin/callbackURL checks.
+ * `clientIp` is the limiter's key.
+ */
+export function callAuth(auth: Auth, baseURL: string, path: string, body: unknown, clientIp: string): Promise<Response> {
+  const origin = new URL(baseURL).origin;
+  return auth.handler(
+    new Request(new URL(path, origin), {
+      method: "POST",
+      headers: { "content-type": "application/json", origin, "x-forwarded-for": clientIp || "unknown" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
+/** Builds the config from the environment. Social providers are enabled only when both values are set. */
+export function authConfigFromEnv(env: EnvGetter, sendMail: MailSender): AuthConfig {
+  const required = (key: string) => {
+    const value = env.get(key);
+    if (!value) throw new Error(`${key} is not set (see .env.example)`);
+    return value;
+  };
+  const provider = (idKey: string, secretKey: string) => {
+    const clientId = env.get(idKey);
+    const clientSecret = env.get(secretKey);
+    return clientId && clientSecret ? { clientId, clientSecret } : undefined;
+  };
+  return {
+    databaseUrl: required("DATABASE_URL_AUTH"),
+    baseURL: required("BETTER_AUTH_URL"),
+    secret: required("BETTER_AUTH_SECRET"),
+    sendMail,
+    google: provider("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"),
+    github: provider("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"),
+  };
+}

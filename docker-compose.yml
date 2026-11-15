@@ -15,6 +15,7 @@ services:
       POSTGRES_DB: postgres
       MOCHI_OWNER_PASSWORD: ${MOCHI_OWNER_PASSWORD:?set MOCHI_OWNER_PASSWORD in .env}
       MOCHI_APP_PASSWORD: ${MOCHI_APP_PASSWORD:?set MOCHI_APP_PASSWORD in .env}
+      MOCHI_AUTH_PASSWORD: ${MOCHI_AUTH_PASSWORD:?set MOCHI_AUTH_PASSWORD in .env}
     ports:
       - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:

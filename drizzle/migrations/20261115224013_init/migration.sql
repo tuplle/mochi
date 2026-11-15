@@ -2,9 +2,24 @@ CREATE TYPE "activity_visibility" AS ENUM('owner_safe', 'guest_only');--> statem
 CREATE TYPE "contribution_status" AS ENUM('pending', 'confirmed');--> statement-breakpoint
 CREATE TYPE "join_mode" AS ENUM('open', 'approval_required');--> statement-breakpoint
 CREATE TYPE "join_request_status" AS ENUM('pending', 'approved', 'declined');--> statement-breakpoint
-CREATE TYPE "plan_tier" AS ENUM('free', 'supporter');--> statement-breakpoint
 CREATE TYPE "reservation_status" AS ENUM('active', 'cancelled', 'fulfilled');--> statement-breakpoint
 CREATE TYPE "share_status" AS ENUM('pending', 'accepted', 'revoked');--> statement-breakpoint
+CREATE TABLE "accounts" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+	"user_id" uuid NOT NULL,
+	"provider_id" text NOT NULL,
+	"account_id" text NOT NULL,
+	"access_token" text,
+	"refresh_token" text,
+	"id_token" text,
+	"access_token_expires_at" timestamp with time zone,
+	"refresh_token_expires_at" timestamp with time zone,
+	"scope" text,
+	"password" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
 CREATE TABLE "activity_events" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 	"list_id" uuid NOT NULL,
@@ -90,13 +105,13 @@ CREATE TABLE "reservations" (
 	"cancelled_at" timestamp with time zone
 );
 --> statement-breakpoint
-CREATE TABLE "subscriptions" (
+CREATE TABLE "sessions" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-	"user_id" uuid NOT NULL UNIQUE,
-	"stripe_customer_id" text,
-	"stripe_subscription_id" text,
-	"status" text DEFAULT 'inactive' NOT NULL,
-	"current_period_end" timestamp with time zone,
+	"user_id" uuid NOT NULL,
+	"token" text NOT NULL UNIQUE,
+	"expires_at" timestamp with time zone NOT NULL,
+	"ip_address" text,
+	"user_agent" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
@@ -104,15 +119,24 @@ CREATE TABLE "subscriptions" (
 CREATE TABLE "users" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
 	"email" text NOT NULL UNIQUE,
+	"email_verified" boolean DEFAULT false NOT NULL,
 	"display_name" text NOT NULL,
-	"oauth_provider" text NOT NULL,
-	"oauth_subject" text NOT NULL,
-	"plan" "plan_tier" DEFAULT 'free'::"plan_tier" NOT NULL,
-	"plan_renews_at" timestamp with time zone,
+	"image" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "verifications" (
+	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+	"identifier" text NOT NULL,
+	"value" text NOT NULL,
+	"expires_at" timestamp with time zone NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+CREATE INDEX "idx_accounts_user" ON "accounts" ("user_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "uq_accounts_provider_account" ON "accounts" ("provider_id","account_id");--> statement-breakpoint
 CREATE INDEX "idx_activity_events_list" ON "activity_events" ("list_id","created_at");--> statement-breakpoint
 CREATE INDEX "idx_activity_events_visibility" ON "activity_events" ("list_id","visibility_scope");--> statement-breakpoint
 CREATE INDEX "idx_gift_contributions_pool" ON "gift_contributions" ("pool_id");--> statement-breakpoint
@@ -129,7 +153,9 @@ CREATE INDEX "idx_lists_owner" ON "lists" ("owner_id");--> statement-breakpoint
 CREATE INDEX "idx_reservations_item" ON "reservations" ("item_id");--> statement-breakpoint
 CREATE INDEX "idx_reservations_user" ON "reservations" ("reserved_by");--> statement-breakpoint
 CREATE UNIQUE INDEX "uq_one_active_reservation_per_item" ON "reservations" ("item_id") WHERE "status" = 'active';--> statement-breakpoint
-CREATE UNIQUE INDEX "uq_users_oauth_identity" ON "users" ("oauth_provider","oauth_subject");--> statement-breakpoint
+CREATE INDEX "idx_sessions_user" ON "sessions" ("user_id");--> statement-breakpoint
+CREATE INDEX "idx_verifications_identifier" ON "verifications" ("identifier");--> statement-breakpoint
+ALTER TABLE "accounts" ADD CONSTRAINT "accounts_user_id_users_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "activity_events" ADD CONSTRAINT "activity_events_list_id_lists_id_fkey" FOREIGN KEY ("list_id") REFERENCES "lists"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "activity_events" ADD CONSTRAINT "activity_events_actor_id_users_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users"("id") ON DELETE SET NULL;--> statement-breakpoint
 ALTER TABLE "activity_events" ADD CONSTRAINT "activity_events_item_id_list_items_id_fkey" FOREIGN KEY ("item_id") REFERENCES "list_items"("id") ON DELETE SET NULL;--> statement-breakpoint
@@ -145,4 +171,4 @@ ALTER TABLE "list_shares" ADD CONSTRAINT "list_shares_user_id_users_id_fkey" FOR
 ALTER TABLE "lists" ADD CONSTRAINT "lists_owner_id_users_id_fkey" FOREIGN KEY ("owner_id") REFERENCES "users"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "reservations" ADD CONSTRAINT "reservations_item_id_list_items_id_fkey" FOREIGN KEY ("item_id") REFERENCES "list_items"("id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "reservations" ADD CONSTRAINT "reservations_reserved_by_users_id_fkey" FOREIGN KEY ("reserved_by") REFERENCES "users"("id") ON DELETE CASCADE;--> statement-breakpoint
-ALTER TABLE "subscriptions" ADD CONSTRAINT "subscriptions_user_id_users_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE;
+ALTER TABLE "sessions" ADD CONSTRAINT "sessions_user_id_users_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users"("id") ON DELETE CASCADE;
