@@ -139,6 +139,13 @@ fabric.properties
 ### Example user template template
 ### Example user template
 
+.opencode
+.openchamber
+openchamber
+superpowers
+ui_design
+tmp
+
 # IntelliJ project files
 *.iml
 out
