@@ -40,6 +40,7 @@ Object.assign(env, {
   MAILTRAP_API_TOKEN: "", // dev mode: the sign-in link is logged instead of mailed
   GOOGLE_CLIENT_ID: "",
   GITHUB_CLIENT_ID: "",
+  CLIENT_IP_HEADER: "x-test-ip", // as behind a proxy: every test client gets its own address
 });
 delete env.NODE_ENV;
 
@@ -64,11 +65,13 @@ const check = (name, cond, extra = "") => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+let clients = 0;
 class Client {
   jar = new Map();
+  ip = `10.0.0.${++clients}`;
   async req(path, { method = "GET", form, json, headers = {} } = {}) {
     const url = path.startsWith("http") ? path : BASE + path;
-    const h = { origin: BASE, ...headers };
+    const h = { origin: BASE, "x-test-ip": this.ip, ...headers };
     if (this.jar.size) h.cookie = [...this.jar].map(([k, v]) => `${k}=${v}`).join("; ");
     let body;
     if (form) { h["content-type"] = "application/x-www-form-urlencoded"; body = new URLSearchParams(form).toString(); }
@@ -177,6 +180,60 @@ try {
   check("guest now organizes the gift", page.includes("You are organizing this gift"));
   check("guest sees own share of 100 %", page.includes('value="100"'));
 
+  console.log("## pool forms");
+  /** the value of the hidden field `name` in the first form on the list page that contains `near` */
+  const field = async (client, name, near = `name="${name}"`) => {
+    const html = (await client.get(listPath)).text;
+    const form = html.split("<form").slice(1).map((f) => f.slice(0, f.indexOf("</form>"))).find((f) => f.includes(near) && f.includes(`name="${name}"`));
+    const hit = form?.match(new RegExp(`name="${name}"[^>]*value="([^"]+)"|value="([^"]+)"[^>]*name="${name}"`));
+    if (!hit) throw new Error(`no field ${name} near ${near}`);
+    return hit[1] ?? hit[2];
+  };
+  const newGuest = async (name) => {
+    const c = new Client();
+    await signIn(c, `${name}-${Date.now()}@example.test`);
+    await c.act(joinPath, {}, "Join this list");
+    return c;
+  };
+  const gus = await newGuest("gus");
+  const poolId = await field(gus, "poolId");
+  await gus.act(listPath, { cmd: "joinPool", poolId });
+  check("join an open pool: 50 % each", (await gus.get(listPath)).text.includes("50 %"));
+
+  const gusId = await field(guest, "userId", "Share of gus");
+  await guest.act(listPath, { cmd: "share", poolId, userId: gusId, percent: "20" });
+  check("organizer sets a share", (await gus.get(listPath)).text.includes("20 %"));
+  await guest.act(listPath, { cmd: "splitMode", poolId, mode: "auto" });
+  check("organizer splits equally again", (await gus.get(listPath)).text.includes("50 %"));
+  await guest.act(listPath, { cmd: "joinMode", poolId, mode: "approval_required" });
+
+  const hana = await newGuest("hana");
+  await hana.act(listPath, { cmd: "joinPool", poolId });
+  check("request to join is pending", (await hana.get(listPath)).text.includes("Request sent"));
+  await guest.act(listPath, { cmd: "decide", requestId: await field(guest, "requestId"), decision: "decline" });
+  const declined = (await hana.get(listPath)).text;
+  check("declined guest is told and gets no dead button", declined.includes("The organizer declined your request") && !declined.includes("Ask to join"));
+
+  const ivo = await newGuest("ivo");
+  await ivo.act(listPath, { cmd: "joinPool", poolId });
+  await guest.act(listPath, { cmd: "decide", requestId: await field(guest, "requestId"), decision: "approve" });
+  await ivo.act(listPath, { cmd: "joinPool", poolId });
+  check("approved guest joins", (await ivo.get(listPath)).text.includes("You are part of this gift"));
+  await ivo.act(listPath, { cmd: "leavePool", poolId });
+  check("a member leaves the pool", !(await ivo.get(listPath)).text.includes("You are part of this gift"));
+
+  await guest.act(listPath, { cmd: "transfer", poolId, userId: gusId });
+  check("organizer hands the gift over", (await gus.get(listPath)).text.includes("You are organizing this gift"));
+  await gus.act(listPath, { cmd: "transfer", poolId, userId: await field(gus, "userId", "Share of gita") });
+  check("and back", (await guest.get(listPath)).text.includes("You are organizing this gift"));
+
+  console.log("## owner removes a person");
+  const beforeRemoval = (await owner.get(listPath)).text;
+  check("owner sees who is on the list", beforeRemoval.includes("People on this list") && /gus-\d+/.test(beforeRemoval));
+  await owner.act(listPath, { cmd: "removeMember", userId: gusId });
+  check("removed person loses the list", (await gus.get(listPath)).status === 404);
+  check("and cannot come back through the link", (await gus.act(joinPath, {}, "Join this list")).text.includes("This link is not valid any more."));
+
   console.log("## OWNER BLINDNESS over HTTP");
   const op = (await owner.get(listPath)).text;
   check("owner page: no reservation/pool/organizer wording", !/Reserved|organiz|Join this gift|Leave this list/i.test(op));
@@ -218,8 +275,32 @@ try {
   const burstMails = countMails() - mailsBefore;
   check("9 requests produced at most 5 e-mails", burstMails <= 5, String(burstMails));
 
+  console.log("## used sign-in link");
+  const late = new Client();
+  const sentBefore = sentLinks().length;
+  await late.act("/login/", { email: `late-${Date.now()}@example.test`, redirectTo: "/" });
+  for (let i = 0; i < 40 && sentLinks().length === sentBefore; i++) await sleep(100);
+  const usedLink = sentLinks().at(-1);
+  await late.req(usedLink);
+  const again = await new Client().req(usedLink);
+  check("a used link leads back to the sign-in page", again.status === 302 && again.location?.includes("/login/"), again.location);
+  const failedPage = (await new Client().get(new URL(again.location, BASE).pathname + new URL(again.location, BASE).search)).text;
+  check("which says what happened", failedPage.includes("Sign-in did not work"));
+
+  console.log("## made-up client addresses");
+  const liar = new Client();
+  const statuses = [];
+  for (let i = 0; i < 9; i++) {
+    const r = await liar.req("/api/auth/sign-in/magic-link", { json: { email: `liar-${Date.now()}-${i}@example.test` }, headers: { "x-forwarded-for": `192.0.2.${i}` } });
+    statuses.push(r.status);
+  }
+  check("a made-up x-forwarded-for does not escape the limit", statuses.includes(429), JSON.stringify(statuses));
+
   console.log("## server log");
+  await sleep(300);
   const logText = readFileSync(logPath, "utf8");
+  const requestLines = logText.split("\n").filter((l) => l.startsWith("{")).join("\n");
+  check("request log has no share or sign-in token", requestLines.includes("/join/***") && !requestLines.includes(joinPath.split("/")[2]) && !requestLines.includes("token="));
   check("no unhandled errors in the server log", !/QWIK ERROR|"level":50|Error:/.test(logText), (logText.match(/.*(QWIK ERROR|"level":50|Error:).*/g) ?? []).slice(0, 3).join("\n"));
 } catch (e) {
   fail++;

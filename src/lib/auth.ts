@@ -52,6 +52,8 @@ export interface AuthConfig {
 
 export function createAuth(config: AuthConfig) {
   const pool = new Pool({ connectionString: config.databaseUrl });
+  // an idle connection dies on a database restart; unhandled, that event kills the process
+  pool.on("error", (error) => console.error("database connection lost (auth):", error.message));
   const db = drizzle({ client: pool });
 
   const auth = betterAuth({
@@ -146,7 +148,13 @@ export type Auth = ReturnType<typeof createAuth>["auth"];
  * through the handler applies the rate limit and the Origin/callbackURL checks.
  * `clientIp` is the limiter's key.
  */
-export function callAuth(auth: Auth, baseURL: string, path: string, body: unknown, clientIp: string): Promise<Response> {
+export function callAuth(
+  auth: Auth,
+  baseURL: string,
+  path: string,
+  body: unknown,
+  clientIp: string,
+): Promise<Response> {
   const origin = new URL(baseURL).origin;
   return auth.handler(
     new Request(new URL(path, origin), {
@@ -155,6 +163,16 @@ export function callAuth(auth: Auth, baseURL: string, path: string, body: unknow
       body: JSON.stringify(body),
     }),
   );
+}
+
+/**
+ * The same request with `x-forwarded-for` replaced by the address the server
+ * sees. The limiter keys on that header, and a visitor can send any value.
+ */
+export function withClientIp(request: Request, clientIp: string | undefined): Request {
+  const headers = new Headers(request.headers);
+  headers.set("x-forwarded-for", clientIp || "unknown");
+  return new Request(request, { headers });
 }
 
 /** Builds the config from the environment. Social providers are enabled only when both values are set. */

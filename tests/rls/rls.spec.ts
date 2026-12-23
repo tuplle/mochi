@@ -117,15 +117,10 @@ beforeAll(async () => {
     )
   )[0].id as string;
   await q(id.g1, `insert into gift_contributions (pool_id, contributor_id) values ('${poolId}','${id.g1}')`);
-  await q(
-    id.g1,
-    `insert into activity_events (list_id, actor_id, item_id, event_type, visibility_scope)
-     values ('${id.list}','${id.g1}','${id.itemReserved}','item_reserved','guest_only')`,
-  );
-  await q(
-    id.owner,
-    `insert into activity_events (list_id, actor_id, event_type, visibility_scope)
-     values ('${id.list}','${id.owner}','item_added','owner_safe')`,
+  await asAdmin(
+    `insert into activity_events (list_id, actor_id, item_id, event_type, visibility_scope) values
+       ($1,$2,$3,'item_reserved','guest_only'), ($1,$4,null,'item_added','owner_safe')`,
+    [id.list, id.g1, id.itemReserved, id.owner],
   );
 }, 120_000);
 
@@ -161,7 +156,7 @@ describe("owner blindness (central invariant)", () => {
       await failure(
         q(id.owner, `insert into activity_events (list_id, actor_id, event_type, visibility_scope) values ('${id.list}','${id.owner}','x','guest_only')`),
       ),
-    ).toMatch(/row-level security/);
+    ).toMatch(/permission denied/);
   });
 
   it("the owner cannot make themselves a guest (policy and trigger)", async () => {
@@ -185,7 +180,7 @@ describe("owner blindness (central invariant)", () => {
       id.g2,
       `insert into reservations (item_id, reserved_by) values ('${id.itemFree}','${id.g2}') returning id`,
     );
-    await q(id.g2, `update reservations set status = 'cancelled', cancelled_at = now() where id = '${res[0].id}'`);
+    await asAdmin("update reservations set status = 'cancelled', cancelled_at = now() where id = $1", [res[0].id]);
     const after = await q(id.owner, "select id, updated_at from list_items order by created_at, id");
     expect(after).toEqual(before);
     expect(await q(id.owner, "select updated_at from lists")).toEqual(listBefore);
@@ -206,8 +201,23 @@ describe("accepted guests", () => {
     }
   });
 
-  it("guests see the guest-only activity", async () => {
-    expect(await count(id.g2, "activity_events")).toBe(2);
+  it("guest-only activity is visible to members of that item's pool only", async () => {
+    expect(await count(id.g1, "activity_events")).toBe(2);
+    expect(await count(id.g2, "activity_events")).toBe(1); // guest, but not in the pool
+  });
+
+  it("the app role has no rights it does not need", async () => {
+    for (const text of [
+      `insert into activity_events (list_id, actor_id, event_type, visibility_scope) values ('${id.list}','${id.g1}','item_received','owner_safe')`,
+      `update reservations set status = 'cancelled' where id = '${reservationId}'`,
+      `delete from reservations where id = '${reservationId}'`,
+      `delete from gift_pools where id = '${poolId}'`,
+      `update gift_pools set reservation_id = reservation_id where id = '${poolId}'`,
+      `delete from gift_contributions where pool_id = '${poolId}'`,
+      `update join_requests set user_id = user_id`,
+    ]) {
+      expect(await failure(q(id.g1, text)), text).toMatch(/permission denied/);
+    }
   });
 
   it("contribution details are visible to pool members only", async () => {
@@ -272,6 +282,12 @@ describe("gift pool: split, joining, organizer, leaving", () => {
     ).toMatch(/row-level security/);
     await q(id.g3, `insert into join_requests (pool_id, user_id) values ('${poolId}','${id.g3}')`);
     expect(await count(id.owner, "join_requests")).toBe(0);
+    // the requester cannot approve their own request, nor create an approved one
+    await q(id.g3, `update join_requests set status = 'approved' where user_id = '${id.g3}'`);
+    expect((await q(id.g3, "select status from join_requests"))[0].status).toBe("pending");
+    expect(
+      await failure(q(id.g2, `insert into join_requests (pool_id, user_id, status) values ('${poolId}','${id.g2}','approved')`)),
+    ).toMatch(/row-level security/);
     await q(id.g1, `update join_requests set status = 'approved', decided_at = now() where user_id = '${id.g3}'`);
     await q(id.g3, `insert into gift_contributions (pool_id, contributor_id) values ('${poolId}','${id.g3}')`);
 
@@ -370,7 +386,7 @@ describe("gift pool: split, joining, organizer, leaving", () => {
     expect((await q(id.g2, `select status from reservations where id = '${res[0].id}'`))[0].status).toBe("cancelled");
     // the item can be reserved again
     const again = await q(id.g1, `insert into reservations (item_id, reserved_by) values ('${id.itemFree}','${id.g1}') returning id`);
-    await q(id.g1, `update reservations set status = 'cancelled', cancelled_at = now() where id = '${again[0].id}'`);
+    await asAdmin("update reservations set status = 'cancelled', cancelled_at = now() where id = $1", [again[0].id]);
   });
 });
 

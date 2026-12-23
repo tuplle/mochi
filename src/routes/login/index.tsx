@@ -2,7 +2,7 @@ import { component$ } from "@qwik.dev/core";
 import { Form, routeAction$, routeLoader$, useLocation, type DocumentHead } from "@qwik.dev/router";
 import { callAuth } from "~/lib/auth";
 import { getAuth } from "~/lib/auth.server";
-import { safeRedirectPath } from "~/lib/redirect";
+import { loginUrl, safeRedirectPath } from "~/lib/redirect";
 import { currentUserId, forwardSetCookies } from "~/lib/session";
 
 const baseURL = (ev: { env: { get(k: string): string | undefined } }) => ev.env.get("BETTER_AUTH_URL") ?? "";
@@ -13,6 +13,7 @@ export const useLoginOptions = routeLoader$((ev) => {
   if (currentUserId(ev)) throw ev.redirect(302, redirectTo);
   return {
     redirectTo,
+    failed: ev.query.has("error"), // Better Auth sends a bad or used link back here
     google: !!(ev.env.get("GOOGLE_CLIENT_ID") && ev.env.get("GOOGLE_CLIENT_SECRET")),
     github: !!(ev.env.get("GITHUB_CLIENT_ID") && ev.env.get("GITHUB_CLIENT_SECRET")),
   };
@@ -24,7 +25,7 @@ export const useMagicLink = routeAction$(async (data, ev) => {
   const redirectTo = safeRedirectPath(data.redirectTo);
   try {
     // through the handler, so the rate limiter applies (see callAuth)
-    const res = await callAuth(getAuth(ev.env), baseURL(ev), "/api/auth/sign-in/magic-link", { email, callbackURL: redirectTo }, ev.clientConn.ip ?? "");
+    const res = await callAuth(getAuth(ev.env), baseURL(ev), "/api/auth/sign-in/magic-link", { email, callbackURL: redirectTo, errorCallbackURL: loginUrl(redirectTo) }, ev.clientConn.ip ?? "");
     if (res.status === 429) return { ok: false as const, message: "Too many requests. Try again in a minute." };
     if (!res.ok) return { ok: false as const, message: "We could not send the link. Try again in a minute." };
   } catch (error) {
@@ -38,11 +39,12 @@ export const useMagicLink = routeAction$(async (data, ev) => {
 export const useSocialSignIn = routeAction$(async (data, ev) => {
   const provider = data.provider === "github" ? "github" : data.provider === "google" ? "google" : null;
   if (!provider) return { ok: false as const, message: "Unknown provider." };
+  const redirectTo = safeRedirectPath(data.redirectTo);
   const res = await callAuth(
     getAuth(ev.env),
     baseURL(ev),
     "/api/auth/sign-in/social",
-    { provider, callbackURL: safeRedirectPath(data.redirectTo) },
+    { provider, callbackURL: redirectTo, errorCallbackURL: loginUrl(redirectTo) },
     ev.clientConn.ip ?? "",
   );
   if (res.status === 429) return { ok: false as const, message: "Too many requests. Try again in a minute." };
@@ -67,6 +69,12 @@ export default component$(() => {
             ? "Sign in to continue. We will bring you right back."
             : "We email you a link, no password needed."}
         </p>
+
+        {options.value.failed && !magic.value && (
+          <div role="alert" class="alert alert-warning">
+            <span>Sign-in did not work. An e-mail link may be old or already used: ask for a new one.</span>
+          </div>
+        )}
 
         <Form action={magic} class="flex flex-col gap-3">
           <input type="hidden" name="redirectTo" value={options.value.redirectTo} />

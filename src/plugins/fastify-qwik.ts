@@ -4,6 +4,7 @@ import type { FastifyPluginAsync } from "fastify";
 import fastifyPlugin from "fastify-plugin";
 
 import render from "../entry.ssr";
+import { clientIp } from "../lib/client-ip";
 
 export interface FastifyQwikOptions {
   distDir: string;
@@ -11,7 +12,10 @@ export interface FastifyQwikOptions {
   assetsDir: string;
 }
 
-const { router } = createQwikRouter({ render });
+const { router } = createQwikRouter({
+  render,
+  getClientConn: (req) => ({ ip: clientIp(req.headers, req.socket.remoteAddress, process.env.CLIENT_IP_HEADER) }),
+});
 
 const qwikPlugin: FastifyPluginAsync<FastifyQwikOptions> = async (
   fastify,

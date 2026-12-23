@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { callAuth, createAuth, displayNameFromEmail, stripProviderTokens, validateVerifiedEmail } from "../../src/lib/auth";
+import { callAuth, createAuth, displayNameFromEmail, stripProviderTokens, validateVerifiedEmail, withClientIp } from "../../src/lib/auth";
 import { createDb } from "../../src/lib/db/client";
 import { withUserContext } from "../../src/lib/db/context";
 import { resetTestDb, testUrls } from "../helpers/db";
@@ -212,6 +212,29 @@ describe("guard rails", () => {
       expect(sentTo.length).toBeLessThanOrEqual(5); // never more than the limit, whatever the caller does
       // a different client is not affected
       expect((await callAuth(limited, BASE, "/api/auth/sign-in/magic-link", { email: "other@example.test" }, "198.51.100.5")).status).toBe(200);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("a made-up x-forwarded-for does not get a visitor a fresh rate limit", async () => {
+    const { auth: limited, pool } = createAuth({
+      databaseUrl: urls.auth,
+      baseURL: BASE,
+      secret: "ip-" + randomUUID(),
+      sendMail: async () => {},
+    });
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 8; i++) {
+        const spoofed = new Request(BASE + "/api/auth/sign-in/magic-link", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: BASE, "x-forwarded-for": `10.0.0.${i}` },
+          body: JSON.stringify({ email: `ip-${i}@example.test` }),
+        });
+        statuses.push((await limited.handler(withClientIp(spoofed, "203.0.113.9"))).status);
+      }
+      expect(statuses).toContain(429);
     } finally {
       await pool.end();
     }

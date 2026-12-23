@@ -13,6 +13,7 @@ import "dotenv/config";
 import Fastify from "fastify";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { safeUrl } from "./lib/safe-url";
 import FastifyQwik from "./plugins/fastify-qwik";
 
 declare global {
@@ -37,7 +38,7 @@ process.on("uncaughtExceptionMonitor", (error, origin) => {
     console.error("Unhandled exception during request", {
       origin,
       method: requestEv.method,
-      url: requestEv.url.href,
+      url: safeUrl(requestEv.url.pathname),
       headersSent: requestEv.headersSent,
       error,
     });
@@ -51,13 +52,9 @@ const start = async () => {
   // Create the fastify server
   // https://fastify.dev/docs/latest/Guides/Getting-Started/
   const fastify = Fastify({
-    logger: true,
+    // URLs carry share and sign-in tokens: they must not reach the log
+    logger: { serializers: { req: (req) => ({ method: req.method, url: safeUrl(req.url), remoteAddress: req.ip }) } },
   });
-
-  // Enable compression
-  // https://github.com/fastify/fastify-compress
-  // IMPORTANT NOTE: THIS MUST BE REGISTERED BEFORE THE fastify-qwik PLUGIN
-  // await fastify.register(import('@fastify/compress'))
 
   // Handle Qwik Router using a plugin
   await fastify.register(FastifyQwik, { distDir, buildDir, assetsDir });

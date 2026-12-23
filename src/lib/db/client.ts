@@ -1,6 +1,5 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import { relations } from "../../../drizzle/relations";
 
 /**
  * Creates a Drizzle client for the given connection string.
@@ -10,7 +9,9 @@ import { relations } from "../../../drizzle/relations";
  */
 export function createDb(connectionString: string) {
   const pool = new Pool({ connectionString });
-  const db = drizzle({ client: pool, relations });
+  // an idle connection dies on a database restart; unhandled, that event kills the process
+  pool.on("error", (error) => console.error("database connection lost (app):", error.message));
+  const db = drizzle({ client: pool });
   return { db, pool };
 }
 

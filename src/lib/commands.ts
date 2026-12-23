@@ -11,6 +11,7 @@ import {
   leavePool,
   markItemReceived,
   removeItem,
+  removeMember,
   reserveItem,
   revokeShareLink,
   setJoinMode,
@@ -58,6 +59,9 @@ export async function runCommand(db: Db, userId: string, form: Form): Promise<Co
       case "revokeLink":
         await revokeShareLink(db, userId, text(form, "linkId"));
         return { ok: true, message: "The link no longer works." };
+      case "removeMember":
+        await removeMember(db, userId, text(form, "listId"), text(form, "userId"));
+        return { ok: true, message: "Removed from the list." };
       // ---- guest ----
       case "join":
         return { ok: true, redirectTo: `/lists/${await acceptShare(db, userId, text(form, "token"))}/` };
@@ -76,7 +80,12 @@ export async function runCommand(db: Db, userId: string, form: Form): Promise<Co
         return { ok: true, redirectTo: "/" };
       // ---- organizer ----
       case "joinMode":
-        await setJoinMode(db, userId, text(form, "poolId"), oneOf(text(form, "mode"), ["open", "approval_required"] as const));
+        await setJoinMode(
+          db,
+          userId,
+          text(form, "poolId"),
+          oneOf(text(form, "mode"), ["open", "approval_required"] as const),
+        );
         return { ok: true };
       case "splitMode":
         await setSplitMode(db, userId, text(form, "poolId"), oneOf(text(form, "mode"), ["auto", "manual"] as const));

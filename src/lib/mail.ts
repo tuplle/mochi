@@ -89,6 +89,7 @@ export function createMailSender(
       if (!result.success) throw new Error((result.errors ?? []).join("; ") || "unknown error");
     } catch (error) {
       // Never include the mail or the token in the error: the body contains a sign-in link.
+      // eslint-disable-next-line preserve-caught-error -- the cause may carry the mail, and so the sign-in link
       throw new Error(`Mailtrap could not send the e-mail: ${(error as Error).message}`);
     }
   };

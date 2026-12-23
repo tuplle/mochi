@@ -107,7 +107,14 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
             </label>
             <label class="input w-full">
               <span class="label">Price</span>
-              <input type="text" name="price" inputMode="decimal" placeholder="89.90" />
+              <input
+                type="text"
+                name="price"
+                inputMode="decimal"
+                placeholder="89.90"
+                pattern="\s*\d{1,8}([.,]\d{1,2})?\s*"
+                title="A number, for example 89.90"
+              />
             </label>
             <button class="btn btn-primary sm:col-span-2">Add to list</button>
           </Form>
@@ -184,6 +191,30 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
         </div>
       </section>
 
+      {view.people.length > 0 && (
+        <section class="card bg-base-100 shadow-sm">
+          <div class="card-body gap-3">
+            <h2 class="card-title">People on this list</h2>
+            <ul class="list">
+              {view.people.map((person) => (
+                <li key={person.userId} class="list-row items-center">
+                  <div class="list-col-grow">{person.name}</div>
+                  <details>
+                    <summary class="btn btn-ghost btn-sm">Remove</summary>
+                    <Form action={command} class="flex flex-col gap-2 pt-2">
+                      <input type="hidden" name="cmd" value="removeMember" />
+                      <input type="hidden" name="userId" value={person.userId} />
+                      <p class="text-sm opacity-70">They cannot join this list again. Revoke the link too if strangers have it.</p>
+                      <button class="btn btn-error btn-sm">Remove {person.name}</button>
+                    </Form>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
+
       {view.received.length > 0 && (
         <details class="collapse collapse-arrow bg-base-100 shadow-sm">
           <summary class="collapse-title font-medium">Received gifts ({view.received.length})</summary>
@@ -226,6 +257,26 @@ const GuestView = component$<{ view: GuestListView; command: CommandAction }>(({
             <GuestItemCard key={item.id} item={item} canReserve={view.canReserve} command={command} />
           ))}
         </ul>
+      )}
+
+      {view.finished.length > 0 && (
+        <details class="collapse collapse-arrow bg-base-100 shadow-sm">
+          <summary class="collapse-title font-medium">Finished gifts you were part of ({view.finished.length})</summary>
+          <div class="collapse-content">
+            <ul class="list">
+              {view.finished.map((f) => (
+                <li key={f.id} class="list-row">
+                  <div>
+                    <div class="font-medium">{f.name}</div>
+                    <div class="text-sm opacity-70">
+                      {f.members.map((m) => `${m.name}: ${m.share === null ? "share not set" : `${m.share} %`}`).join(", ")}
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
       )}
 
       <Form action={command} class="pt-2">
@@ -273,8 +324,10 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
           <div class="flex flex-wrap items-center gap-2">
             {r.hasApprovedRequest ? (
               <PoolButton command={command} cmd="joinPool" poolId={r.poolId} label="Your request was approved: join" primary />
-            ) : r.hasPendingRequest ? (
+            ) : r.joinMode === "approval_required" && r.hasPendingRequest ? (
               <span class="badge badge-outline">Request sent, waiting for the organizer</span>
+            ) : r.joinMode === "approval_required" && r.hasDeclinedRequest ? (
+              <span class="badge badge-outline">The organizer declined your request</span>
             ) : (
               canReserve && (
                 <PoolButton
