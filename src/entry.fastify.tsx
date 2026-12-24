@@ -9,7 +9,6 @@
  */
 import { getRequestEvent } from "@qwik.dev/router";
 import { type PlatformNode } from "@qwik.dev/router/middleware/node";
-import "dotenv/config";
 import Fastify from "fastify";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";

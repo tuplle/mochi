@@ -4,11 +4,11 @@ import { Celebration } from "~/components/celebration";
 import { ConfirmAction } from "~/components/confirm-action";
 import { EditDialog } from "~/components/edit-dialog";
 import { EventDate, EventDateField } from "~/components/event-date";
-import { PriorityBadge } from "~/components/priority";
 import { QrCode } from "~/components/qr-code";
 import { Toast } from "~/components/toast";
 import { WishFields } from "~/components/wish-fields";
 import { WishIcon } from "~/components/wish-icon";
+import { WishText } from "~/components/wish-text";
 import { mailPendingNotices } from "~/lib/auth.server";
 import { runCommand } from "~/lib/commands";
 import { getDb } from "~/lib/db/server";
@@ -154,20 +154,7 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
           {view.items.map((item) => (
             <li key={item.id} class="list-row items-center">
               <WishIcon icon={item.icon} />
-              <div class="list-col-grow">
-                <div class="font-medium">
-                  {item.url ? (
-                    <a class="link" href={item.url} target="_blank" rel="noopener noreferrer nofollow">
-                      {item.name}
-                    </a>
-                  ) : (
-                    item.name
-                  )}
-                </div>
-                <PriorityBadge priority={item.priority} />
-                {item.price && <div class="text-sm opacity-70">€{item.price}</div>}
-                {item.description && <div class="whitespace-pre-line break-words text-sm opacity-70">{item.description}</div>}
-              </div>
+              <WishText item={item} class="list-col-grow" />
               {/* on a phone the buttons go under the wish, so the name keeps the width */}
               <div class="flex flex-wrap justify-end gap-1 max-sm:list-col-wrap">
                 <EditDialog
@@ -411,20 +398,7 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
       <div class="card-body gap-3">
         <div class="flex items-center gap-3">
           <WishIcon icon={item.icon} />
-          <div class="min-w-0 flex-1">
-            <div class="font-medium break-words">
-              {item.url ? (
-                <a class="link" href={item.url} target="_blank" rel="noopener noreferrer nofollow">
-                  {item.name}
-                </a>
-              ) : (
-                item.name
-              )}
-            </div>
-            <PriorityBadge priority={item.priority} />
-            {item.price && <div class="text-sm opacity-70">€{item.price}</div>}
-            {item.description && <div class="whitespace-pre-line break-words text-sm opacity-70">{item.description}</div>}
-          </div>
+          <WishText item={item} class="min-w-0 flex-1" />
           {!r ? (
             canReserve ? (
               <Form action={command}>

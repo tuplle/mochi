@@ -27,7 +27,17 @@ export async function withUserContext<T>(db: Db, userId: string | null, fn: (tx:
       });
     } catch (error) {
       // PostgreSQL rolled the deadlock victim back completely, so it can simply run again
-      if (attempt === 3 || (error as { cause?: { code?: string } }).cause?.code !== "40P01") throw error;
+      if (attempt === 3 || (error as { cause?: { code?: string } }).cause?.code !== "40P01") throw withoutValues(error);
     }
   }
+}
+
+/**
+ * Errors end up in the log, and a failed query carries its values (share tokens, e-mail addresses):
+ * only the query text, the code and the message are kept.
+ */
+function withoutValues(error: unknown): unknown {
+  const { query, cause } = error as { query?: string; cause?: { code?: string; message?: string } };
+  if (!query) return error;
+  return new Error(`database query failed: ${query}`, { cause: Object.assign(new Error(cause?.message), { code: cause?.code }) });
 }

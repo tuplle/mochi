@@ -27,6 +27,7 @@ import {
   reserveItem,
   setJoinMode,
   setShare,
+  setSplitMode,
   transferOrganizer,
 } from "../../src/lib/services/wishlist";
 import { resetTestDb, testUrls } from "../helpers/db";
@@ -434,9 +435,9 @@ describe("a finished gift is read-only", () => {
   it("the former organizer cannot rewrite it", async () => {
     const { other, id, poolId } = await finishedPool("rewrite");
     await markItemReceived(db, owner, id);
-    await setShare(db, anna, poolId, other, "1");
-    await setJoinMode(db, anna, poolId, "approval_required");
-    await transferOrganizer(db, anna, poolId, other);
+    await expect(setShare(db, anna, poolId, other, "1")).rejects.toBeInstanceOf(UserError);
+    await expect(setJoinMode(db, anna, poolId, "approval_required")).rejects.toBeInstanceOf(UserError);
+    await expect(transferOrganizer(db, anna, poolId, other)).rejects.toBeInstanceOf(UserError);
     const state = await admin.query(
       `select p.organizer_id, p.join_mode, p.split_mode, c.share_percentage::float as share
        from gift_pools p join gift_contributions c on c.pool_id = p.id and c.contributor_id = $2 where p.id = $1`,
@@ -521,7 +522,7 @@ describe("something disappears under the caller", () => {
     await leaving.query("select 1 from gift_pools where id = $1 for update", [poolId]);
     const editing = setShare(db, anna, poolId, ben, "20").then(
       () => "ok",
-      (e: { cause?: { code?: string } }) => e.cause?.code,
+      (e: Error) => e.name,
     );
     await sleep(200);
     const left = await leaving.query("delete from gift_contributions where pool_id = $1 and contributor_id = $2", [poolId, ben]).then(
@@ -530,7 +531,8 @@ describe("something disappears under the caller", () => {
     );
     await leaving.query("commit");
     leaving.release();
-    expect([left, await editing]).toEqual(["ok", "ok"]);
+    // no deadlock: the leaver got through, and the organizer is told that nothing changed
+    expect([left, await editing]).toEqual(["ok", "UserError"]);
   });
 });
 
@@ -544,5 +546,44 @@ describe("a deadlock", () => {
         return "ok";
       });
     await expect(Promise.all([takeBoth(1, 2), takeBoth(2, 1)])).resolves.toEqual(["ok", "ok"]);
+  });
+});
+
+describe("an organizer command that changes nothing", () => {
+  it("is an error for the former organizer, not a success", async () => {
+    const id = await item("handed over");
+    await reserveItem(db, anna, id);
+    const poolId = await poolOf(id);
+    await joinPool(db, ben, poolId);
+    await joinPool(db, cleo, poolId);
+    await transferOrganizer(db, anna, poolId, ben);
+    await setJoinMode(db, ben, poolId, "approval_required");
+    await joinPool(db, await guest("Dana"), poolId);
+    const request = (await view(ben, id)).reservation!.requests[0];
+    // what anna's old tab can still send
+    for (const stale of [
+      () => transferOrganizer(db, anna, poolId, cleo),
+      () => setJoinMode(db, anna, poolId, "open"),
+      () => setSplitMode(db, anna, poolId, "manual"),
+      () => setShare(db, anna, poolId, cleo, "10"),
+      () => decideJoinRequest(db, anna, request.id, true),
+    ]) {
+      await expect(stale()).rejects.toBeInstanceOf(UserError);
+    }
+    expect((await poolState(id))[0].organizer).toBe(ben);
+    expect((await view(ben, id)).reservation).toMatchObject({ joinMode: "approval_required", splitMode: "auto", requests: [{ id: request.id }] });
+  });
+});
+
+describe("a join request of somebody who is in by now", () => {
+  it("is not shown to the organizer any more", async () => {
+    const id = await item("opened up");
+    await reserveItem(db, anna, id);
+    const poolId = await poolOf(id);
+    await setJoinMode(db, anna, poolId, "approval_required");
+    await joinPool(db, ben, poolId);
+    await setJoinMode(db, anna, poolId, "open");
+    await joinPool(db, ben, poolId);
+    expect((await view(anna, id)).reservation!.requests).toEqual([]);
   });
 });

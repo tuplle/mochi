@@ -8,7 +8,7 @@
  * and do not filter reservation columns in a serializer.
  */
 import { randomBytes } from "node:crypto";
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { withUserContext } from "../db/context";
 import type { MailSender } from "../mail";
@@ -675,7 +675,10 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
           select jr.id, jr.pool_id, jr.user_id, u.display_name as name
           from join_requests jr
           cross join lateral (select display_name from user_public_profiles where id = jr.user_id offset 0) u
-          where jr.pool_id in (${poolIds}) and jr.status = 'pending' order by jr.created_at, jr.id`),
+          where jr.pool_id in (${poolIds}) and jr.status = 'pending'
+            -- who joined while the gift was open is not waiting any more
+            and not exists (select 1 from gift_contributions c where c.pool_id = jr.pool_id and c.contributor_id = jr.user_id)
+          order by jr.created_at, jr.id`),
       )) {
         requests.set(r.pool_id, [...(requests.get(r.pool_id) ?? []), { id: r.id, userId: r.user_id, name: r.name }]);
       }
@@ -760,21 +763,26 @@ export async function leavePool(db: Db, userId: string, poolId: string): Promise
 
 // ---- organizer controls (RLS lets only the organizer through) ----
 
+/** RLS hides the row from whoever is not the organizer (any more): nothing happens, without an error. */
+async function organizerUpdate(db: Db, userId: string, update: SQL, lock?: SQL): Promise<void> {
+  const changed = await withUserContext(db, userId, async (tx) => {
+    if (lock) await tx.execute(lock);
+    return rows(await tx.execute(update));
+  }).catch(translate);
+  if (changed.length === 0) throw new UserError("Nothing changed. The gift may have a new organizer, or somebody has left.");
+}
+
 export async function setJoinMode(
   db: Db,
   userId: string,
   poolId: string,
   mode: "open" | "approval_required",
 ): Promise<void> {
-  await withUserContext(db, userId, (tx) =>
-    tx.execute(sql`update gift_pools set join_mode = ${mode} where id = ${poolId}`),
-  ).catch(translate);
+  await organizerUpdate(db, userId, sql`update gift_pools set join_mode = ${mode} where id = ${poolId} returning id`);
 }
 
 export async function setSplitMode(db: Db, userId: string, poolId: string, mode: "auto" | "manual"): Promise<void> {
-  await withUserContext(db, userId, (tx) =>
-    tx.execute(sql`update gift_pools set split_mode = ${mode} where id = ${poolId}`),
-  ).catch(translate);
+  await organizerUpdate(db, userId, sql`update gift_pools set split_mode = ${mode} where id = ${poolId} returning id`);
 }
 
 export async function setShare(
@@ -787,24 +795,26 @@ export async function setShare(
   const raw = typeof percent === "string" ? Number(percent.replace(",", ".")) : Number(percent);
   const value = Math.round(raw * 100) / 100; // the column has two decimals
   if (!Number.isFinite(value) || value <= 0 || value > 100) throw new UserError("A share must be between 0 and 100 %.");
-  await withUserContext(db, userId, async (tx) => {
+  await organizerUpdate(
+    db,
+    userId,
+    sql`update gift_contributions set share_percentage = ${value.toFixed(2)}
+        where pool_id = ${poolId} and contributor_id = ${contributorId} returning id`,
     // pool before contribution, the order leave_pool uses: the other way round deadlocks
-    await tx.execute(sql`select 1 from gift_pools where id = ${poolId} for no key update`);
-    await tx.execute(sql`update gift_contributions set share_percentage = ${value.toFixed(2)}
-                         where pool_id = ${poolId} and contributor_id = ${contributorId}`);
-  }).catch(translate);
+    sql`select 1 from gift_pools where id = ${poolId} for no key update`,
+  );
 }
 
 export async function transferOrganizer(db: Db, userId: string, poolId: string, newOrganizerId: string): Promise<void> {
-  await withUserContext(db, userId, (tx) =>
-    tx.execute(sql`update gift_pools set organizer_id = ${newOrganizerId} where id = ${poolId}`),
-  ).catch(translate);
+  await organizerUpdate(db, userId, sql`update gift_pools set organizer_id = ${newOrganizerId} where id = ${poolId} returning id`);
 }
 
-/** Approves (and adds the requester to the pool) or declines a join request. */
+/** Approves or declines a join request. An approved person still joins by themselves. */
 export async function decideJoinRequest(db: Db, userId: string, requestId: string, approve: boolean): Promise<void> {
-  await withUserContext(db, userId, async (tx) => {
-    await tx.execute(sql`update join_requests set status = ${approve ? "approved" : "declined"}, decided_at = now()
-                         where id = ${requestId} and status = 'pending'`);
-  }).catch(translate);
+  await organizerUpdate(
+    db,
+    userId,
+    sql`update join_requests set status = ${approve ? "approved" : "declined"}, decided_at = now()
+        where id = ${requestId} and status = 'pending' returning id`,
+  );
 }

@@ -43,7 +43,7 @@ Object.assign(env, {
   GITHUB_CLIENT_ID: "",
   CLIENT_IP_HEADER: "x-test-ip", // as behind a proxy: every test client gets its own address
 });
-delete env.NODE_ENV;
+env.NODE_ENV = "development"; // the only mode in which a sign-in link is logged
 
 execFileSync("npx", ["drizzle-kit", "migrate"], {
   cwd: ROOT,
@@ -126,6 +126,7 @@ try {
   const anon = new Client();
   const home = await anon.get("/");
   check("home page 200 with the landing", home.status === 200 && home.text.includes("Get started"));
+  check("the landing welcomes and explains", ["Welcome to Mochi", "How it works", "Good to know"].every((t) => home.text.includes(t)));
   const gate = await anon.get("/lists/00000000-0000-0000-0000-000000000000/");
   check("protected list redirects to login with return-to", gate.status === 302 && gate.location?.includes("/login/?redirectTo=%2Flists%2F"), gate.location);
   check("auth health endpoint", (await anon.get("/api/auth/ok")).text === '{"ok":true}');

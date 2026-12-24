@@ -218,7 +218,7 @@ describe("reserving and pools (guest view)", () => {
 
   it("only the organizer sets shares; a hand edit switches to manual", async () => {
     const poolId = (await guestListView(db, user.anna, listId))!.items[0].reservation!.poolId;
-    await setShare(db, user.ben, poolId, user.ben, "90"); // silently ignored: not the organizer
+    expect(await failure(setShare(db, user.ben, poolId, user.ben, "90"))).toBeInstanceOf(UserError); // not the organizer
     expect((await guestListView(db, user.ben, listId))!.items[0].reservation!.splitMode).toBe("auto");
 
     await setShare(db, user.anna, poolId, user.cleo, "20");

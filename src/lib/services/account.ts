@@ -84,6 +84,24 @@ export async function exportAccount(db: Db, authPool: Pool, userId: string) {
   }
 
   const own = await withUserContext(db, userId, async (tx) => ({
+    sharedWithMe: rows(
+      await tx.execute(sql`
+        select l.title, s.accepted_at as "joinedAt" from list_shares s join lists l on l.id = s.list_id
+        where s.user_id = ${userId} and s.status = 'accepted'
+        order by lower(l.title), l.id`),
+    ),
+    // What the user did, as far as RLS lets them read it: an owner never gets the guest-only
+    // events, not even those their own removal of a member caused. No metadata: it names others.
+    // The bound id rather than current_app_user_id(), so it filters before the policy runs.
+    activity: rows(
+      await tx.execute(sql`
+        select e.event_type as type, l.title as list, i.name as wish, e.created_at as at
+        from activity_events e
+        join lists l on l.id = e.list_id
+        left join list_items i on i.id = e.item_id
+        where e.actor_id = ${userId}
+        order by e.created_at, e.id`),
+    ),
     // left joins: of a finished gift on a list you left, only your share is still readable
     gifts: rows(
       await tx.execute(sql`
@@ -121,7 +139,6 @@ export async function exportAccount(db: Db, authPool: Pool, userId: string) {
     signInProviders,
     sessions,
     lists,
-    sharedWithMe: mine.filter((l) => !l.isOwner).map(({ title }) => ({ title })),
     ...own,
   };
 }

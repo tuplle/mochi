@@ -423,10 +423,8 @@ export const activityEvents = pgTable(
       table.listId,
       table.createdAt
     ),
-    listVisibilityIdx: index("idx_activity_events_visibility").on(
-      table.listId,
-      table.visibilityScope
-    ),
+    // received gifts are looked up by wish, and deleting a wish does the same
+    itemIdx: index("idx_activity_events_item").on(table.itemId),
   })
 );
 

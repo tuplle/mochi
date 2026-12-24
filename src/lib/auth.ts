@@ -6,6 +6,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "../../drizzle/schema";
 import type { EnvGetter, MailSender } from "./mail";
+import { rateLimiter } from "./rate-limit";
 import { cleanDisplayName } from "./services/account";
 
 /**
@@ -68,6 +69,13 @@ export function createAuth(config: AuthConfig) {
   pool.on("error", (error) => console.error("database connection lost (auth):", error.message));
   const db = drizzle({ client: pool });
 
+  // Better Auth limits each visitor. These stop many visitors (or addresses) from mail-bombing
+  // somebody and from using up the e-mail quota.
+  // shortcut: in memory, one instance; a flood can use up the app's cap and hold back everybody's
+  // sign-in e-mails for up to an hour: add a CAPTCHA if that ever happens
+  const allowAddress = rateLimiter(5, 15 * 60_000);
+  const allowSignInMail = rateLimiter(100, 60 * 60_000);
+
   const auth = betterAuth({
     appName: "Mochi",
     baseURL: config.baseURL,
@@ -129,6 +137,11 @@ export function createAuth(config: AuthConfig) {
       magicLink({
         expiresIn: 60 * 10,
         sendMagicLink: async ({ email, url }) => {
+          // silently: the answer must not differ. The order matters, a capped address costs the app nothing.
+          if (!allowAddress(email.toLowerCase()) || !allowSignInMail("app")) {
+            console.warn("a sign-in e-mail was not sent: limit reached");
+            return;
+          }
           // Not awaited: the response time must not reveal whether sending worked or the user exists.
           void config
             .sendMail({

@@ -50,9 +50,9 @@ const defaultClientFactory = ({ token, sandboxId }: MailClientConfig): MailClien
  *                         delivers only to the address of the Mailtrap account owner)
  *   MAILTRAP_SANDBOX_ID   optional: send to an Email Testing sandbox instead of real recipients
  *
- * Without a token the message is only logged, and only outside production (so a
- * local setup works without any account). In production a missing token is an
- * error: sign-in links must never end up in the logs.
+ * Without a token the message is only logged, and only with NODE_ENV=development
+ * (so a local setup works without any account). Anywhere else a missing token is
+ * an error: sign-in links must never end up in the logs.
  *
  * Sent messages can be inspected at https://mailtrap.io/sending/email_logs
  */
@@ -67,8 +67,9 @@ export function createMailSender(
     const from = env.get("MAILTRAP_FROM_EMAIL");
 
     if (!token || !from) {
-      if (env.get("NODE_ENV") === "production") {
-        throw new Error("MAILTRAP_API_TOKEN and MAILTRAP_FROM_EMAIL must be set in production");
+      // only the dev server: a server started without NODE_ENV must not print sign-in links
+      if (env.get("NODE_ENV") !== "development") {
+        throw new Error("MAILTRAP_API_TOKEN and MAILTRAP_FROM_EMAIL must be set");
       }
       console.info(`[mail:dev] to=${message.to} subject=${message.subject}\n${message.text}`);
       return;

@@ -3,8 +3,8 @@ import { Form, Link, routeAction$, routeLoader$, type DocumentHead, type Request
 import { getDb } from "~/lib/db/server";
 import { rateLimiter } from "~/lib/rate-limit";
 import { EventDate } from "~/components/event-date";
-import { PriorityBadge } from "~/components/priority";
 import { WishIcon } from "~/components/wish-icon";
+import { WishText } from "~/components/wish-text";
 import { socialMeta } from "~/lib/social";
 import { loginUrl } from "~/lib/redirect";
 import { currentUserId } from "~/lib/session";
@@ -93,20 +93,7 @@ export default component$(() => {
           {list.items.map((item) => (
             <li key={item.id} class="list-row">
               <WishIcon icon={item.icon} />
-              <div>
-                <div class="font-medium">
-                  {item.url ? (
-                    <a class="link" href={item.url} target="_blank" rel="noopener noreferrer nofollow">
-                      {item.name}
-                    </a>
-                  ) : (
-                    item.name
-                  )}
-                </div>
-                <PriorityBadge priority={item.priority} />
-                {item.price && <div class="text-sm opacity-70">€{item.price}</div>}
-                {item.description && <div class="whitespace-pre-line break-words text-sm opacity-70">{item.description}</div>}
-              </div>
+              <WishText item={item} />
             </li>
           ))}
         </ul>

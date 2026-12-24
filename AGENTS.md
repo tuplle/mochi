@@ -73,6 +73,7 @@ Accepted limit: link sharing cannot stop an owner from opening their own link wi
 - Each share link is its own `list_shares` row with a long, random, unguessable token. Owners must be able to **revoke** a link and generate a new one.
 - The owner sees who joined (names only) and can **remove** a person: their share row stays as `revoked`, so no link lets them back in. Their organizer role moves to the earliest other member; a gift they held alone is freed. Removing says nothing about reservations.
 - E-mail invitations are built (owner list page). At most 20 e-mails per owner in 24 hours, counted by `invite_by_email` (`users.invites_at`, any 24 hours); inviting an address again resends the same link. The owner is never told whether an address belongs to somebody on the list. The link in the e-mail comes from `BETTER_AUTH_URL`, never from the request's Host header. An accepted invitation link still redirects its own user to the list.
+- Sign-in e-mails are capped in `sendMagicLink`: 5 per address in 15 minutes and 100 per hour for the whole app, on top of Better Auth's per-client limit. A refused one looks sent to the visitor. A flood can use up the app's cap for an hour (accepted until it happens).
 - A `can_reserve` flag exists on shares; there is no UI for view-only links in v1.
 - Invite tokens need rate-limited lookup endpoints.
 
@@ -127,7 +128,7 @@ Priority order for this app:
 4. **Auth:** Better Auth does state/PKCE, the Origin check and the `callbackURL` allowlist; `advanced.disableOriginCheck: false` is set explicitly because Better Auth silently skips both checks when `NODE_ENV=test`. Only verified e-mails create users; provider tokens are discarded; minimal scopes. Better Auth's `/update-user` is disabled and a magic-link request may not carry a `name`: names are set only through `initialDisplayName` (new account) and `updateDisplayName`. Check every newly enabled Better Auth endpoint for what it lets a user write. **Anonymous-facing flows must go through `callAuth` (`src/lib/auth.ts`), never `auth.api.*`**: direct API calls skip the rate limiter (12 requests sent 12 e-mails in a test).
 5. **Money:** contributors see contribution details only for pools they belong to. **No real payment processing for gifts in v1**; contributions are bookkeeping ("marked as contributed"), which avoids PCI scope.
 6. **Web hygiene:** parameterized queries (Drizzle), CSRF protection, rate limiting on auth and reservation endpoints, HTTPS, secure cookie flags, dependency scanning (the Qwik ecosystem is young).
-7. **Logs and client address:** URLs carry share and sign-in tokens, so log them only through `safeUrl`. The limiter trusts `x-forwarded-for`, so anything handed to `auth.handler` goes through `withClientIp` or `callAuth`. Behind a proxy set `ORIGIN` and `CLIENT_IP_HEADER` (see `.env.example`).
+7. **Logs and client address:** URLs carry share and sign-in tokens, so log them only through `safeUrl`. Errors from `withUserContext` carry the query text, code and message but no values: keep it that way. E-mails are printed to the log only with `NODE_ENV=development` (`pnpm dev`); anywhere else missing Mailtrap settings are an error. The limiter trusts `x-forwarded-for`, so anything handed to `auth.handler` goes through `withClientIp` or `callAuth`. Behind a proxy set `ORIGIN` and `CLIENT_IP_HEADER` (see `.env.example`).
 8. **Never `drizzle-kit push`:** it does not know the hand-written SQL and would drop every policy. Migrations only.
 
 ### DB connection conventions
@@ -190,6 +191,8 @@ An erased account must get nothing new: whatever writes about old data (finished
 - **GDPR applies from the first user:** privacy policy, legal basis, data export and deletion; design deletion to cascade cleanly through lists, reservations, contributions.
 - Better Auth stores only e-mail, display name and (optionally) an image URL, plus session metadata (IP, user agent) and the provider identity; provider tokens are discarded.
 - There is no paid tier and no payment processing (out of scope).
+- Expired sessions (IP, user agent) are deleted when the next one is created (`sessions_expire`).
+- The export's `activity` list is what RLS lets the user read of their own events, without `metadata`. An owner must never get `guest_only` events there, not even the release their own member removal caused.
 
 ---
 
@@ -201,6 +204,7 @@ An erased account must get nothing new: whatever writes about old data (finished
 | `drizzle/migrations/*_init` | Generated from `schema.ts`: tables, enums, indexes, checks. |
 | `drizzle/migrations/*_rules` | Hand-written, everything Drizzle cannot generate: functions (RLS helpers, access functions, anonymous view), RLS policies, `user_public_profiles`, triggers (pool split, activity feed, notices), grants. |
 | `src/components/celebration.tsx` | Who gave the gift, shown to the owner right after "I received it". |
+| `src/components/wish-text.tsx` | Name, link, priority, price and note of a wish, the same in the owner, guest and visitor views. |
 | `src/components/wish-icon.tsx`, `priority.tsx`, `event-date.tsx` | Icon tile, priority badge and choice, list date (formatted in UTC so server and browser agree). |
 | `src/components/qr-code.tsx`, `open-link.tsx` | QR code of a share link (`uqr`); the field on `/` that opens a pasted link (`invitePath`). |
 | `src/lib/social.ts`, `public/og.png` | Link preview tags. Nothing about a list goes into them; the invitation page is `noindex`. |
@@ -227,7 +231,7 @@ Looking at the UI from an agent: if the browser panel is not drawn, drive `firef
 
 `drizzle-orm` and `drizzle-kit` are pinned to exact versions on purpose: a range like `^1.0.0-rc.6` also matches hash builds such as `1.0.0-rc.5-ab785fc` (semver sorts them higher), so pnpm silently keeps the old build.
 
-Workflow: edit `schema.ts`, `pnpm drizzle:generate`; for SQL Drizzle cannot generate use `drizzle-kit generate --custom --name=...`. Migrations are applied with `pnpm drizzle:migrate`. The 22 development migrations were merged into `*_init` and `*_rules` before the first deployment (2026-12-24); once a database exists that must keep its data, only add migrations.
+Workflow: edit `schema.ts`, `pnpm drizzle:generate`; for SQL Drizzle cannot generate use `drizzle-kit generate --custom --name=...`. Migrations are applied with `pnpm drizzle:migrate`. Agents run it themselves against the **local** database whenever it is needed, without asking (check first that `DATABASE_URL_MIGRATOR` points at localhost). The 22 development migrations were merged into `*_init` and `*_rules` before the first deployment (2026-12-24); once a database exists that must keep its data, only add migrations.
 
 ### User-visibility rule (decided)
 A user sees their own full profile row. For anyone connected through a shared list (owner/guest, or co-guests) they see **only `display_name`**: never email or account data. UI that names other users must read from `user_public_profiles`, not `users`.

@@ -22,6 +22,7 @@ import {
   markItemReceived,
   ownerListView,
   removeItem,
+  removeMember,
   reserveItem,
   setJoinMode,
 } from "../../src/lib/services/wishlist";
@@ -324,7 +325,12 @@ describe("export", () => {
     expect(data.profile.email).toBe(await emailOf(nia));
     expect(data.lists.map((l) => l.title)).toEqual(["Mine"]);
     expect(data.lists[0].wishes.map((w) => w.name)).toEqual(["Secret-proof"]);
-    expect(data.sharedWithMe.map((l) => l.title)).toEqual(["Theirs"]);
+    expect(data.sharedWithMe).toEqual([{ title: "Theirs", joinedAt: expect.any(Date) }]);
+    expect(data.activity.map((a) => [a.type, a.list, a.wish])).toEqual([
+      ["item_added", "Mine", "Secret-proof"],
+      ["guest_joined", "Theirs", null],
+      ["item_reserved", "Theirs", "Easel"],
+    ]);
     expect(data.gifts).toEqual([
       { list: "Theirs", wish: "Easel", status: "active", organizer: true, sharePercent: 100 },
     ]);
@@ -362,6 +368,22 @@ describe("export", () => {
     expect(data.lists[0].received).toMatchObject([{ name: "Stove", url: "https://shop.example/stove", price: "12.50" }]);
     // the list and the wish are no longer readable to someone who left, the share is
     expect(data.gifts).toEqual([{ list: null, wish: null, status: null, organizer: null, sharePercent: 100 }]);
+  });
+
+  // the release is recorded with the owner as its actor: it must stay out of their own download
+  it("does not tell an owner that removing somebody freed a gift", async () => {
+    const pia = await person("Pia");
+    const rex = await person("Rex");
+    const mine = await family("Pias", rex);
+    await admin.query("update lists set owner_id = $1 where id = $2", [pia, mine.listId]);
+    const kite = await wish(pia, mine.listId, "Kite");
+    await gift(mine.listId, kite, rex);
+    await removeMember(db, pia, mine.listId, rex);
+    const recorded = await admin.query("select 1 from activity_events where actor_id = $1 and event_type = 'item_released'", [pia]);
+    expect(recorded.rowCount).toBe(1);
+
+    const data = await exportAccount(db, authPool, pia);
+    expect(data.activity.map((a) => a.type)).toEqual(["item_added"]);
   });
 
   it("is refused for somebody who does not exist", async () => {

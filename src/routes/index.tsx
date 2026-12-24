@@ -47,6 +47,12 @@ export const useCloseNameCard = routeAction$((_, ev) => {
   if (userId) closeNameCard(ev, userId);
 });
 
+const STEPS = [
+  { title: "Make a list", text: "Add your wishes with a link, a price and a note." },
+  { title: "Share it", text: "Send a link. Anyone can look without signing in." },
+  { title: "Keep the surprise", text: "Others reserve a gift or split it. You learn who gave it only once you have it." },
+];
+
 export default component$(() => {
   const lists = useMyLists();
   const create = useCreateList();
@@ -57,21 +63,55 @@ export default component$(() => {
 
   if (!lists.value) {
     return (
-      <div class="hero rounded-box bg-base-100 py-16 shadow-sm">
-        <div class="hero-content text-center">
-          <div class="max-w-md">
-            <h1 class="text-4xl font-bold">Wishlists without spoilers</h1>
-            <p class="py-6">
-              Share a list with your family. They can reserve gifts and split the cost, and you never see what has been taken.
-            </p>
-            <Link href="/login/" class="btn btn-primary">
-              Get started
-            </Link>
-            <div class="pt-8">
-              <OpenLink open={openLink} />
+      <div class="flex flex-col gap-4">
+        <div class="hero rounded-box bg-base-100 py-10 shadow-sm">
+          <div class="hero-content text-center">
+            <div class="max-w-md">
+              <h1 class="text-4xl font-bold">Welcome to Mochi</h1>
+              <p class="pt-2 text-xl font-bold text-primary">Wishlists without spoilers</p>
+              <p class="py-6">
+                Write down what you wish for and share the list with family and friends. They reserve gifts and split the
+                cost, and you never see what has been taken.
+              </p>
+              <Link href="/login/" class="btn btn-primary">
+                Get started
+              </Link>
+              <div class="pt-8">
+                <OpenLink open={openLink} />
+              </div>
             </div>
           </div>
         </div>
+
+        <section class="card bg-base-100 shadow-sm">
+          <div class="card-body gap-4">
+            <h2 class="card-title">How it works</h2>
+            <ol class="grid gap-4 sm:grid-cols-3">
+              {STEPS.map((step, i) => (
+                <li key={step.title}>
+                  {/* the list already numbers the steps for a screen reader */}
+                  <span class="badge badge-soft badge-primary badge-lg" aria-hidden="true">
+                    {i + 1}
+                  </span>
+                  <h3 class="pt-2 font-semibold">{step.title}</h3>
+                  <p class="opacity-70">{step.text}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </section>
+
+        <section class="card bg-base-100 shadow-sm">
+          <div class="card-body gap-3">
+            <h2 class="card-title">Good to know</h2>
+            <ul class="list-disc pl-5">
+              <li>Free to use</li>
+              <li>No password needed: we e-mail you a sign-in link</li>
+              <li>Mochi never handles money, it only keeps track of who chips in</li>
+              <li>No public profiles or search: people reach your list only through your link or invitation</li>
+            </ul>
+          </div>
+        </section>
       </div>
     );
   }

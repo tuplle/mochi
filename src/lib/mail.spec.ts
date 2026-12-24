@@ -12,17 +12,18 @@ test("the real SDK can be imported as an ES module and constructed", () => {
   expect(new MailtrapClient({ token: "not-a-real-token" })).toBeInstanceOf(MailtrapClient);
 });
 
-test("without credentials the message is only logged (outside production)", async () => {
+test("without credentials the message is only logged, in development", async () => {
   const info = vi.spyOn(console, "info").mockImplementation(() => {});
   const factory = vi.fn();
-  await createMailSender(env({}), factory)(message);
+  await createMailSender(env({ NODE_ENV: "development" }), factory)(message);
   expect(factory).not.toHaveBeenCalled();
   expect(info).toHaveBeenCalledWith(expect.stringContaining("[mail:dev] to=nina@example.test"));
 });
 
-test("in production missing credentials are an error and nothing is logged", async () => {
+// a server started without NODE_ENV must not print sign-in links
+test.each([{}, { NODE_ENV: "production" }])("elsewhere missing credentials are an error and nothing is logged: %o", async (values) => {
   const info = vi.spyOn(console, "info").mockImplementation(() => {});
-  await expect(createMailSender(env({ NODE_ENV: "production" }), vi.fn())(message)).rejects.toThrow(/must be set in production/);
+  await expect(createMailSender(env(values as Record<string, string>), vi.fn())(message)).rejects.toThrow(/must be set/);
   expect(info).not.toHaveBeenCalled();
 });
 

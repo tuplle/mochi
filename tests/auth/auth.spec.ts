@@ -217,6 +217,31 @@ describe("guard rails", () => {
     }
   });
 
+  it("caps sign-in e-mails per address and for the whole app, whoever asks", async () => {
+    const sentTo: string[] = [];
+    const { auth: limited, pool } = createAuth({
+      databaseUrl: urls.auth,
+      baseURL: BASE,
+      secret: "cap-" + randomUUID(),
+      sendMail: async (m) => {
+        sentTo.push(m.to.toLowerCase());
+      },
+    });
+    // every request from another client, so the per-client limit stays out of the way
+    let client = 0;
+    const ask = async (email: string) =>
+      (await callAuth(limited, BASE, "/api/auth/sign-in/magic-link", { email }, `198.18.0.${++client}`)).status;
+    try {
+      // the answer stays the same when nothing is sent
+      for (let i = 0; i < 8; i++) expect(await ask(i % 2 ? "Victim@example.test" : "victim@example.test")).toBe(200);
+      expect(sentTo).toHaveLength(5);
+      for (let i = 0; i < 110; i++) expect(await ask(`flood-${i}@example.test`)).toBe(200);
+      expect(sentTo).toHaveLength(100);
+    } finally {
+      await pool.end();
+    }
+  });
+
   it("a made-up x-forwarded-for does not get a visitor a fresh rate limit", async () => {
     const { auth: limited, pool } = createAuth({
       databaseUrl: urls.auth,
@@ -301,5 +326,18 @@ describe("the display name cannot get around the rules", () => {
 
   it("a long e-mail address gives a name that can be saved", () => {
     expect(displayNameFromEmail(`${"a".repeat(64)}@example.test`)).toBe("a".repeat(60));
+  });
+});
+
+describe("sessions", () => {
+  // a browser drops an expired cookie, so Better Auth never comes across the row again
+  it("expired ones are deleted when somebody signs in", async () => {
+    const email = `gone-${randomUUID().slice(0, 8)}@example.test`;
+    await signInWith(await requestMagicLink(email, "192.0.2.81"), "192.0.2.81");
+    await owner.query("update sessions set expires_at = now() - interval '1 minute' where user_id = (select id from users where email = $1)", [email]);
+    const other = `back-${randomUUID().slice(0, 8)}@example.test`;
+    await signInWith(await requestMagicLink(other, "192.0.2.82"), "192.0.2.82");
+    expect(await rows("select 1 from sessions where expires_at < now()")).toEqual([]);
+    expect(await rows("select 1 from sessions s join users u on u.id = s.user_id where u.email = $1", [other])).toHaveLength(1);
   });
 });

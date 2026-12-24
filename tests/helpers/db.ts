@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import dotenv from "dotenv";
+import { existsSync } from "node:fs";
 import { Pool } from "pg";
 
-dotenv.config({ quiet: true });
+if (existsSync(".env")) process.loadEnvFile();
 
 export interface TestUrls {
   app: string; // mochi_app (RLS applies)
