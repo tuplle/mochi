@@ -1,10 +1,20 @@
 import { component$ } from "@qwik.dev/core";
-import { Form, Link, routeAction$, routeLoader$, type DocumentHead } from "@qwik.dev/router";
-import { runCommand } from "~/lib/commands";
+import { Form, Link, routeAction$, routeLoader$, type DocumentHead, type RequestHandler } from "@qwik.dev/router";
 import { getDb } from "~/lib/db/server";
+import { rateLimiter } from "~/lib/rate-limit";
 import { loginUrl } from "~/lib/redirect";
 import { currentUserId } from "~/lib/session";
-import { publicListByToken } from "~/lib/services/wishlist";
+import { UserError, acceptShare, joinedListByToken, publicListByToken } from "~/lib/services/wishlist";
+
+// Tokens are too long to guess; this keeps one visitor from hammering the database.
+// This route is the only way to the token functions, so the limit sits here.
+const allowLookup = rateLimiter(30, 60_000);
+
+export const onRequest: RequestHandler = (ev) => {
+  if (allowLookup(ev.clientConn.ip ?? "unknown")) return;
+  ev.headers.set("retry-after", "60");
+  throw ev.error(429, "Too many requests. Wait a minute and try again.");
+};
 
 /**
  * The share link is the onboarding funnel: the list can be looked at without an
@@ -12,17 +22,29 @@ import { publicListByToken } from "~/lib/services/wishlist";
  * own links and could otherwise peek while signed out).
  */
 export const useInvite = routeLoader$(async (ev) => {
-  const list = await publicListByToken(getDb(ev.env), ev.params.token);
-  if (!list) ev.status(404);
-  return { list, signedIn: !!currentUserId(ev), token: ev.params.token };
+  const db = getDb(ev.env);
+  const userId = currentUserId(ev);
+  const list = await publicListByToken(db, ev.params.token);
+  if (!list) {
+    // an accepted invitation is used up: the same link still takes that person to the list
+    const joined = userId ? await joinedListByToken(db, userId, ev.params.token) : null;
+    if (joined) throw ev.redirect(302, `/lists/${joined}/`);
+    ev.status(404);
+  }
+  return { list, signedIn: !!userId, token: ev.params.token };
 });
 
 export const useJoin = routeAction$(async (_, ev) => {
   const userId = currentUserId(ev);
   if (!userId) throw ev.redirect(302, loginUrl(ev.url.pathname));
-  const result = await runCommand(getDb(ev.env), userId, { cmd: "join", token: ev.params.token });
-  if (result.ok && result.redirectTo) throw ev.redirect(302, result.redirectTo);
-  return result;
+  let listId: string;
+  try {
+    listId = await acceptShare(getDb(ev.env), userId, ev.params.token);
+  } catch (e) {
+    if (e instanceof UserError) return { ok: false as const, message: e.message };
+    throw e;
+  }
+  throw ev.redirect(302, `/lists/${listId}/`);
 });
 
 export default component$(() => {
@@ -36,9 +58,16 @@ export default component$(() => {
         <div class="card-body">
           <h1 class="card-title">This link is not valid any more</h1>
           <p class="opacity-70">Ask the person who shared the list for a new link.</p>
-          <Link href="/" class="btn w-fit">
-            Go to Mochi
-          </Link>
+          <div class="flex flex-wrap gap-2">
+            <Link href="/" class="btn w-fit">
+              Go to Mochi
+            </Link>
+            {!signedIn && (
+              <Link href={loginUrl(`/join/${token}/`)} class="btn btn-ghost w-fit">
+                Already joined? Sign in
+              </Link>
+            )}
+          </div>
         </div>
       </div>
     );
@@ -49,7 +78,7 @@ export default component$(() => {
       <div>
         <h1 class="text-2xl font-bold">{list.title}</h1>
         <p class="opacity-70">{list.ownerName}'s wishlist</p>
-        {list.description && <p class="text-sm opacity-70">{list.description}</p>}
+        {list.description && <p class="whitespace-pre-line break-words text-sm opacity-70">{list.description}</p>}
       </div>
 
       {list.items.length === 0 ? (
@@ -69,6 +98,7 @@ export default component$(() => {
                   )}
                 </div>
                 {item.price && <div class="text-sm opacity-70">€{item.price}</div>}
+                {item.description && <div class="whitespace-pre-line break-words text-sm opacity-70">{item.description}</div>}
               </div>
             </li>
           ))}
@@ -78,6 +108,11 @@ export default component$(() => {
       <div class="card bg-base-100 shadow-sm">
         <div class="card-body gap-3">
           <p>Join to reserve a gift or to split one with the others.</p>
+          {list.invitation && (
+            <p class="text-sm opacity-70">
+              This invitation was sent to one e-mail address. Sign in with that address to join.
+            </p>
+          )}
           {signedIn ? (
             <Form action={join}>
               <button class="btn btn-primary">Join this list</button>
@@ -89,7 +124,11 @@ export default component$(() => {
           )}
           {join.value && !join.value.ok && (
             <div role="alert" class="alert alert-error">
-              <span>{join.value.message}</span>
+              <span>
+                {list.invitation && join.value.message === "This link is not valid any more."
+                  ? "This account cannot accept the invitation. Sign in with the e-mail address that received it. If you already did, this invitation cannot be used."
+                  : join.value.message}
+              </span>
             </div>
           )}
         </div>

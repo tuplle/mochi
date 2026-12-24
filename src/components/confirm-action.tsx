@@ -1,0 +1,52 @@
+import { component$ } from "@qwik.dev/core";
+import { Form, type ActionStore } from "@qwik.dev/router";
+
+/**
+ * A button that asks first. The dialog is a native popover, so it opens and
+ * cancels without JavaScript; it closes after the command so the toast shows.
+ */
+export const ConfirmAction = component$<{
+  command: ActionStore<any, any, boolean>;
+  cmd: string;
+  fields?: Record<string, string>;
+  label: string;
+  title: string;
+  text: string;
+  /** Left out when the action is not possible: the dialog then only explains why. */
+  confirm?: string;
+  buttonClass?: string;
+  ariaLabel?: string;
+  /** Submit as a full page load, for actions that end the session. */
+  reloadDocument?: boolean;
+}>(({ command, cmd, fields, label, title, text, confirm, buttonClass, ariaLabel, reloadDocument }) => {
+  const id = [cmd, ...Object.values(fields ?? {})].join("-");
+  return (
+    <>
+      <div id={id} popover="auto" class="modal" role="dialog" aria-label={title}>
+        <div class="modal-box whitespace-normal">
+          <h3 class="text-lg font-bold">{title}</h3>
+          <p class="py-2 text-sm">{text}</p>
+          <Form
+            action={command}
+            reloadDocument={reloadDocument}
+            class="modal-action"
+            onSubmitCompleted$={() => document.getElementById(id)?.hidePopover()}
+          >
+            <input type="hidden" name="cmd" value={cmd} />
+            {Object.entries(fields ?? {}).map(([name, value]) => (
+              <input key={name} type="hidden" name={name} value={value} />
+            ))}
+            <button type="button" class="btn" popovertarget={id} popovertargetaction="hide" autofocus>
+              {confirm ? "Cancel" : "Close"}
+            </button>
+            {confirm && <button class="btn btn-error">{confirm}</button>}
+          </Form>
+        </div>
+      </div>
+      {/* after the dialog: as the last child the button gets the rounded end of a `join` */}
+      <button type="button" class={buttonClass ?? "btn btn-ghost btn-sm"} popovertarget={id} aria-label={ariaLabel}>
+        {label}
+      </button>
+    </>
+  );
+});

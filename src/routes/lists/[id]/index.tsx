@@ -1,7 +1,13 @@
 import { component$ } from "@qwik.dev/core";
 import { Form, Link, routeAction$, routeLoader$, useLocation, type DocumentHead } from "@qwik.dev/router";
+import { ConfirmAction } from "~/components/confirm-action";
+import { EditDialog } from "~/components/edit-dialog";
+import { Toast } from "~/components/toast";
+import { WishFields } from "~/components/wish-fields";
+import { mailPendingNotices } from "~/lib/auth.server";
 import { runCommand } from "~/lib/commands";
 import { getDb } from "~/lib/db/server";
+import { createMailSender } from "~/lib/mail";
 import { loginUrl } from "~/lib/redirect";
 import { currentUserId } from "~/lib/session";
 import {
@@ -35,7 +41,9 @@ export const useListPage = routeLoader$(async (ev) => {
 export const useCommand = routeAction$(async (data, ev) => {
   const userId = currentUserId(ev);
   if (!userId) throw ev.redirect(302, loginUrl(ev.url.pathname));
-  const result = await runCommand(getDb(ev.env), userId, { ...data, listId: ev.params.id });
+  const mailing = { send: createMailSender(ev.env), origin: ev.env.get("BETTER_AUTH_URL")! };
+  const result = await runCommand(getDb(ev.env), userId, { ...data, listId: ev.params.id }, mailing);
+  if (result.ok && data.cmd === "deleteList") mailPendingNotices(ev.env);
   if (result.ok && result.redirectTo) throw ev.redirect(302, result.redirectTo);
   return result;
 });
@@ -64,17 +72,8 @@ export default component$(() => {
 
   return (
     <div class="flex flex-col gap-4">
-      {command.value && !command.value.ok && (
-        <div role="alert" class="alert alert-error">
-          <span>{command.value.message}</span>
-        </div>
-      )}
-      {command.value?.ok && command.value.message && (
-        <div role="alert" class="alert alert-success">
-          <span>{command.value.message}</span>
-        </div>
-      )}
       {owner ? <OwnerView view={owner} command={command} origin={loc.url.origin} /> : <GuestView view={guest!} command={command} />}
+      <Toast command={command} />
     </div>
   );
 });
@@ -85,11 +84,37 @@ export default component$(() => {
 // ============================================================================
 const OwnerView = component$<{ view: OwnerListView; command: CommandAction; origin: string }>(({ view, command, origin }) => {
   const hasLink = view.links.some((l) => l.status === "pending");
+  const shared = hasLink || view.invitations.length > 0;
   return (
     <>
-      <div>
-        <h1 class="text-2xl font-bold">{view.list.title}</h1>
-        {view.list.description && <p class="opacity-70">{view.list.description}</p>}
+      <div class="flex items-start justify-between gap-2">
+        <div class="min-w-0">
+          <h1 class="break-words text-2xl font-bold">{view.list.title}</h1>
+          {view.list.description && <p class="whitespace-pre-line break-words opacity-70">{view.list.description}</p>}
+        </div>
+        <EditDialog command={command} cmd="editList" label="Edit list" title="Edit list">
+          <input
+            class="input w-full sm:col-span-2"
+            type="text"
+            name="title"
+            required
+            maxLength={120}
+            pattern=".*\S.*"
+            title="Give the list a title"
+            aria-label="Title"
+            value={view.list.title}
+            data-saved={view.list.title}
+          />
+          <textarea
+            class="textarea w-full sm:col-span-2"
+            name="description"
+            maxLength={1000}
+            aria-label="Description"
+            placeholder="Description (optional)"
+            value={view.list.description ?? ""}
+            data-saved={view.list.description ?? ""}
+          />
+        </EditDialog>
       </div>
 
       <section class="card bg-base-100 shadow-sm">
@@ -97,25 +122,7 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
           <h2 class="card-title">Add a wish</h2>
           <Form action={command} class="grid gap-3 sm:grid-cols-2" spaReset>
             <input type="hidden" name="cmd" value="addItem" />
-            <label class="input w-full sm:col-span-2">
-              <span class="label">Name</span>
-              <input type="text" name="name" required maxLength={160} placeholder="Trail running shoes" />
-            </label>
-            <label class="input w-full">
-              <span class="label">Link</span>
-              <input type="url" name="url" placeholder="https://" />
-            </label>
-            <label class="input w-full">
-              <span class="label">Price</span>
-              <input
-                type="text"
-                name="price"
-                inputMode="decimal"
-                placeholder="89.90"
-                pattern="\s*\d{1,8}([.,]\d{1,2})?\s*"
-                title="A number, for example 89.90"
-              />
-            </label>
+            <WishFields />
             <button class="btn btn-primary sm:col-span-2">Add to list</button>
           </Form>
         </div>
@@ -130,7 +137,7 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
         <ul class="list rounded-box bg-base-100 shadow-sm">
           {view.items.map((item) => (
             <li key={item.id} class="list-row items-center">
-              <div>
+              <div class="list-col-grow">
                 <div class="font-medium">
                   {item.url ? (
                     <a class="link" href={item.url} target="_blank" rel="noopener noreferrer nofollow">
@@ -141,26 +148,48 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
                   )}
                 </div>
                 {item.price && <div class="text-sm opacity-70">€{item.price}</div>}
+                {item.description && <div class="whitespace-pre-line break-words text-sm opacity-70">{item.description}</div>}
               </div>
-              <Form action={command}>
-                <input type="hidden" name="cmd" value="receive" />
-                <input type="hidden" name="itemId" value={item.id} />
-                <button class="btn btn-sm">I received it</button>
-              </Form>
-              <Form action={command}>
-                <input type="hidden" name="cmd" value="removeItem" />
-                <input type="hidden" name="itemId" value={item.id} />
-                <button class="btn btn-ghost btn-sm" aria-label={`Remove ${item.name}`}>
-                  Remove
-                </button>
-              </Form>
+              {/* on a phone the buttons go under the wish, so the name keeps the width */}
+              <div class="flex flex-wrap justify-end gap-1 max-sm:list-col-wrap">
+                <EditDialog
+                  command={command}
+                  cmd="editItem"
+                  fields={{ itemId: item.id }}
+                  label="Edit"
+                  ariaLabel={`Edit ${item.name}`}
+                  title="Edit wish"
+                >
+                  <WishFields item={item} />
+                </EditDialog>
+                <ConfirmAction
+                  command={command}
+                  cmd="receive"
+                  fields={{ itemId: item.id }}
+                  buttonClass="btn btn-sm"
+                  label="I received it"
+                  title={`Did you receive “${item.name}”?`}
+                  text="It moves to your received gifts, with the names of anyone who chipped in. This cannot be undone."
+                  confirm="Yes, I received it"
+                />
+                <ConfirmAction
+                  command={command}
+                  cmd="removeItem"
+                  fields={{ itemId: item.id }}
+                  label="Remove"
+                  ariaLabel={`Remove ${item.name}`}
+                  title={`Remove “${item.name}”?`}
+                  text="It disappears for everyone on the list. This cannot be undone."
+                  confirm="Remove wish"
+                />
+              </div>
             </li>
           ))}
         </ul>
       )}
 
       {/* After the first items the owner is nudged to share. */}
-      <section class={view.items.length >= 1 && !hasLink ? "card bg-base-100 shadow-sm ring-2 ring-primary" : "card bg-base-100 shadow-sm"}>
+      <section class={view.items.length >= 1 && !shared ? "card bg-base-100 shadow-sm ring-2 ring-primary" : "card bg-base-100 shadow-sm"}>
         <div class="card-body gap-3">
           <h2 class="card-title">Share this list</h2>
           <p class="text-sm opacity-70">
@@ -177,17 +206,60 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
                   aria-label="Share link"
                   onFocus$={(_, el) => el.select()}
                 />
-                <Form action={command} class="join-item">
-                  <input type="hidden" name="cmd" value="revokeLink" />
-                  <input type="hidden" name="linkId" value={l.id} />
-                  <button class="btn join-item">Revoke</button>
-                </Form>
+                <ConfirmAction
+                  command={command}
+                  cmd="revokeLink"
+                  fields={{ linkId: l.id }}
+                  buttonClass="btn join-item"
+                  label="Revoke"
+                  title="Revoke this link?"
+                  text="Nobody new can join with it. People who already joined keep the list."
+                  confirm="Revoke link"
+                />
               </div>
             ))}
           <Form action={command}>
             <input type="hidden" name="cmd" value="createLink" />
             <button class={hasLink ? "btn btn-sm" : "btn btn-primary"}>{hasLink ? "Create another link" : "Create a share link"}</button>
           </Form>
+
+          <div class="divider my-0">or</div>
+          <p class="text-sm opacity-70">Send an invitation that only the person with that e-mail address can accept.</p>
+          <Form action={command} class="join w-full" spaReset>
+            <input type="hidden" name="cmd" value="invite" />
+            <input
+              class="input join-item w-full"
+              type="email"
+              name="email"
+              required
+              maxLength={254}
+              placeholder="anna@example.com"
+              aria-label="E-mail address to invite"
+            />
+            <button class="btn join-item">Invite</button>
+          </Form>
+          {view.invitations.length > 0 && (
+            <ul class="list">
+              {view.invitations.map((i) => (
+                <li key={i.id} class="list-row items-center px-0">
+                  <div class="list-col-grow min-w-0">
+                    <div class="break-all">{i.email}</div>
+                    <div class="text-xs opacity-60">Not accepted yet</div>
+                  </div>
+                  <ConfirmAction
+                    command={command}
+                    cmd="revokeLink"
+                    fields={{ linkId: i.id }}
+                    label="Withdraw"
+                    ariaLabel={`Withdraw the invitation for ${i.email}`}
+                    title="Withdraw this invitation?"
+                    text="The link in the e-mail stops working."
+                    confirm="Withdraw invitation"
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       </section>
 
@@ -199,15 +271,16 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
               {view.people.map((person) => (
                 <li key={person.userId} class="list-row items-center">
                   <div class="list-col-grow">{person.name}</div>
-                  <details>
-                    <summary class="btn btn-ghost btn-sm">Remove</summary>
-                    <Form action={command} class="flex flex-col gap-2 pt-2">
-                      <input type="hidden" name="cmd" value="removeMember" />
-                      <input type="hidden" name="userId" value={person.userId} />
-                      <p class="text-sm opacity-70">They cannot join this list again. Revoke the link too if strangers have it.</p>
-                      <button class="btn btn-error btn-sm">Remove {person.name}</button>
-                    </Form>
-                  </details>
+                  <ConfirmAction
+                    command={command}
+                    cmd="removeMember"
+                    fields={{ userId: person.userId }}
+                    label="Remove"
+                    ariaLabel={`Remove ${person.name}`}
+                    title={`Remove ${person.name}?`}
+                    text="They cannot join this list again. Revoke the link too if strangers have it."
+                    confirm={`Remove ${person.name}`}
+                  />
                 </li>
               ))}
             </ul>
@@ -233,6 +306,18 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
           </div>
         </details>
       )}
+
+      <div class="pt-2">
+        <ConfirmAction
+          command={command}
+          cmd="deleteList"
+          buttonClass="btn btn-ghost btn-sm text-error"
+          label="Delete this list"
+          title={`Delete “${view.list.title}”?`}
+          text="Every wish and received gift on it is deleted for everyone, and the share links stop working. This cannot be undone."
+          confirm="Delete list"
+        />
+      </div>
     </>
   );
 });
@@ -241,12 +326,13 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
 // Guest view: reservations and gift pools.
 // ============================================================================
 const GuestView = component$<{ view: GuestListView; command: CommandAction }>(({ view, command }) => {
+  const organizesShared = view.items.some((i) => i.reservation?.role === "organizer" && (i.reservation.members?.length ?? 0) > 1);
   return (
     <>
       <div>
         <h1 class="text-2xl font-bold">{view.list.title}</h1>
         <p class="opacity-70">{view.list.ownerName ? `${view.list.ownerName}'s list` : "Shared with you"}</p>
-        {view.list.description && <p class="text-sm opacity-70">{view.list.description}</p>}
+        {view.list.description && <p class="whitespace-pre-line break-words text-sm opacity-70">{view.list.description}</p>}
       </div>
 
       {view.items.length === 0 ? (
@@ -279,10 +365,20 @@ const GuestView = component$<{ view: GuestListView; command: CommandAction }>(({
         </details>
       )}
 
-      <Form action={command} class="pt-2">
-        <input type="hidden" name="cmd" value="leaveList" />
-        <button class="btn btn-ghost btn-sm">Leave this list</button>
-      </Form>
+      <div class="pt-2">
+        <ConfirmAction
+          command={command}
+          cmd="leaveList"
+          label="Leave this list"
+          title="Leave this list?"
+          text={
+            organizesShared
+              ? "Others joined a gift you organize. Hand it over first, then you can leave."
+              : "You also leave every unfinished gift on it; a gift only you are in becomes free again. To come back you need a share link."
+          }
+          confirm={organizesShared ? undefined : "Leave list"}
+        />
+      </div>
     </>
   );
 });
@@ -304,6 +400,7 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
               )}
             </div>
             {item.price && <div class="text-sm opacity-70">€{item.price}</div>}
+            {item.description && <div class="whitespace-pre-line break-words text-sm opacity-70">{item.description}</div>}
           </div>
           {!r ? (
             canReserve ? (
@@ -345,7 +442,22 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
           <div class="flex flex-col gap-3 rounded-box bg-base-200 p-3">
             <div class="flex flex-wrap items-center justify-between gap-2">
               <span class="text-sm font-medium">{r.role === "organizer" ? "You are organizing this gift" : "You are part of this gift"}</span>
-              <PoolButton command={command} cmd="leavePool" poolId={r.poolId} label="Leave" />
+              <ConfirmAction
+                command={command}
+                cmd="leavePool"
+                fields={{ poolId: r.poolId }}
+                buttonClass="btn btn-sm"
+                label="Leave"
+                title={`Leave the gift for “${item.name}”?`}
+                text={
+                  r.members.length === 1
+                    ? "You are the only one in it, so the wish becomes free again."
+                    : r.role === "organizer"
+                      ? "Hand over organizing to someone else first, then you can leave."
+                      : "Your share is given up. The others stay."
+                }
+                confirm={r.role === "organizer" && r.members.length > 1 ? undefined : "Leave gift"}
+              />
             </div>
 
             <ul class="flex flex-col gap-2">
@@ -365,6 +477,9 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
                           type="text"
                           name="percent"
                           inputMode="decimal"
+                          required
+                          pattern="\s*(100([.,]0{1,2})?|\d{1,2}([.,]\d{1,2})?)\s*"
+                          title="A number up to 100, for example 33.5"
                           value={m.share === null ? "" : String(m.share)}
                           placeholder="%"
                           aria-label={`Share of ${m.name} in percent`}

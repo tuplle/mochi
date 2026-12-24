@@ -76,6 +76,11 @@ export const users = pgTable("users", {
   emailVerified: boolean("email_verified").notNull().default(false),
   displayName: text("display_name").notNull(),
   image: text("image"),
+  // when invitations were e-mailed in the last 24 hours, written by `invite_by_email()` only
+  invitesAt: timestamp("invites_at", { withTimezone: true })
+    .array()
+    .notNull()
+    .default(sql`'{}'`),
   createdAt: timestamp("created_at", { withTimezone: true })
     .notNull()
     .defaultNow(),
@@ -411,5 +416,38 @@ export const activityEvents = pgTable(
       table.listId,
       table.visibilityScope
     ),
+  })
+);
+
+// ============================================================================
+// PERSONAL NOTICES: news for one person that may outlive the list it is about
+// (so no foreign key to the list). Written by database triggers only; the
+// recipient reads them for 30 days. Also the queue for the e-mail about a
+// deleted list (`mailed_at`).
+// ============================================================================
+
+export const notices = pgTable(
+  "notices",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    actorId: uuid("actor_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    listId: uuid("list_id"),
+    itemId: uuid("item_id"), // no foreign key either: only to replace an older notice
+    listTitle: text("list_title").notNull(),
+    itemName: text("item_name").notNull(),
+    share: numeric("share", { precision: 5, scale: 2 }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    mailedAt: timestamp("mailed_at", { withTimezone: true }),
+  },
+  (table) => ({
+    userCreatedIdx: index("idx_notices_user").on(table.userId, table.createdAt),
   })
 );

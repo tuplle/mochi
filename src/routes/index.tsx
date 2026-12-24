@@ -1,9 +1,13 @@
 import { component$ } from "@qwik.dev/core";
 import { Form, Link, routeAction$, routeLoader$, type DocumentHead } from "@qwik.dev/router";
+import { NameForm } from "~/components/name-form";
+import { Toast } from "~/components/toast";
+import { displayNameFromEmail } from "~/lib/auth";
 import { runCommand } from "~/lib/commands";
 import { getDb } from "~/lib/db/server";
-import { currentUserId } from "~/lib/session";
+import { closeNameCard, currentSession, currentUserId, nameCardClosed } from "~/lib/session";
 import { listMyLists } from "~/lib/services/wishlist";
+import { useRename } from "./layout";
 
 export const useMyLists = routeLoader$(async (ev) => {
   const userId = currentUserId(ev);
@@ -19,9 +23,25 @@ export const useCreateList = routeAction$(async (data, ev) => {
   return result;
 });
 
+/** The name to suggest changing while it is still the one made up from the e-mail address, else `null`. */
+export const useNameCard = routeLoader$((ev) => {
+  const session = currentSession(ev);
+  // compared here: the e-mail address never reaches the page
+  if (!session || session.user.name !== displayNameFromEmail(session.user.email)) return null;
+  return nameCardClosed(ev, session.user.id) ? null : session.user.name;
+});
+
+export const useCloseNameCard = routeAction$((_, ev) => {
+  const userId = currentUserId(ev);
+  if (userId) closeNameCard(ev, userId);
+});
+
 export default component$(() => {
   const lists = useMyLists();
   const create = useCreateList();
+  const nameCard = useNameCard();
+  const closeCard = useCloseNameCard();
+  const rename = useRename();
 
   if (!lists.value) {
     return (
@@ -61,6 +81,19 @@ export default component$(() => {
 
   return (
     <div class="flex flex-col gap-6">
+      {nameCard.value !== null && (
+        <div class="card bg-base-100 shadow-sm">
+          <div class="card-body gap-3">
+            <h2 class="card-title">How should we call you?</h2>
+            <p class="text-sm opacity-70">People on your lists see this name.</p>
+            <NameForm rename={rename} value={nameCard.value} />
+            <Form action={closeCard}>
+              <button class="btn btn-ghost btn-sm">Not now</button>
+            </Form>
+          </div>
+        </div>
+      )}
+      <Toast command={rename} />
       {lists.value.length === 0 ? (
         <div class="card bg-base-100 shadow-sm">
           <div class="card-body gap-3">

@@ -376,6 +376,51 @@ describe("the organizer is always a member", () => {
   });
 });
 
+describe("leaving the list as organizer", () => {
+  it("frees a gift held alone", async () => {
+    const eve = await guest("Solo Eve");
+    const id = await item("held alone");
+    await reserveItem(db, eve, id);
+    await leaveList(db, eve, listId);
+    expect(await reservationStates(id)).toEqual(["cancelled"]);
+    expect(await poolState(id)).toEqual([]);
+    expect((await view(anna, id)).reservation).toBeNull();
+  });
+
+  it("is refused while others are in the gift", async () => {
+    const eve = await guest("Shared Eve");
+    const id = await item("shared, organizer leaving");
+    await reserveItem(db, eve, id);
+    await joinPool(db, ben, await poolOf(id));
+    await expect(leaveList(db, eve, listId)).rejects.toThrow("transfer the organizer role of shared gifts first");
+    expect(await reservationStates(id)).toEqual(["active"]);
+  });
+
+  it("is refused when somebody joins at that moment", async () => {
+    const eve = await guest("Racing Eve");
+    const id = await item("join while leaving");
+    await reserveItem(db, eve, id);
+    const poolId = await poolOf(id);
+    const outcome = await during(
+      ben,
+      (tx) => tx.query("insert into gift_contributions (pool_id, contributor_id) values ($1,$2)", [poolId, ben]),
+      () => leaveList(db, eve, listId),
+    );
+    expect(outcome).toBe("UserError");
+    expect((await poolState(id))[0].members).toEqual([eve, ben].sort());
+  });
+
+  it("does not let anyone into the gift being freed", async () => {
+    const eve = await guest("Leaving Eve");
+    const id = await item("leave while joining");
+    await reserveItem(db, eve, id);
+    const poolId = await poolOf(id);
+    const outcome = await during(eve, (tx) => tx.query("select leave_list($1)", [listId]), () => joinPool(db, ben, poolId));
+    expect(outcome).toBe("UserError");
+    expect(await poolState(id)).toEqual([]);
+  });
+});
+
 describe("a finished gift is read-only", () => {
   const finishedPool = async (name: string) => {
     const other = await guest(`${name} B`);
@@ -398,6 +443,18 @@ describe("a finished gift is read-only", () => {
       [poolId, other],
     );
     expect(state.rows[0]).toEqual({ organizer_id: anna, join_mode: "open", split_mode: "auto", share: 50 });
+  });
+
+  it("the owner can neither delete nor change the wish it belongs to", async () => {
+    const { id } = await finishedPool("kept");
+    await markItemReceived(db, owner, id);
+    // a stale page must not report success for something that did not happen
+    await expect(removeItem(db, owner, id)).rejects.toThrow("That is no longer there.");
+    const changed = await withUserContext(db, owner, (tx) =>
+      tx.execute(sql`update list_items set name = 'changed' where id = ${id}`),
+    );
+    expect(changed.rowCount).toBe(0);
+    expect((await guestListView(db, anna, listId))!.finished).toContainEqual(expect.objectContaining({ id, name: "kept" }));
   });
 
   it("survives a sole organizer who leaves at the moment it is received", async () => {

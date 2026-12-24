@@ -1,10 +1,12 @@
 import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "../../drizzle/schema";
 import type { EnvGetter, MailSender } from "./mail";
+import { cleanDisplayName } from "./services/account";
 
 /**
  * Better Auth owns sign-up, sign-in and sessions. It connects as the dedicated
@@ -24,7 +26,17 @@ export function validateVerifiedEmail(data: { user: { email?: string | null; ema
 }
 
 export function displayNameFromEmail(email: string): string {
-  return email.split("@")[0] || "Guest";
+  // cut to what `cleanDisplayName` accepts: an address can be longer
+  return [...email.split("@")[0]].slice(0, 60).join("") || "Guest";
+}
+
+/** The name of a new account: what the sign-in provider says if it passes the rules, else one from the e-mail. */
+export function initialDisplayName(name: string | null | undefined, email: string): string {
+  try {
+    return cleanDisplayName(name);
+  } catch {
+    return displayNameFromEmail(email);
+  }
 }
 
 /** The app never uses provider tokens, so they are not stored (Better Auth would keep them unencrypted). */
@@ -79,6 +91,17 @@ export function createAuth(config: AuthConfig) {
       validateUserInfo: validateVerifiedEmail,
     },
 
+    // Renaming goes through `updateDisplayName`; this endpoint would accept any name and image.
+    disabledPaths: ["/update-user"],
+    hooks: {
+      // the app sends no name; a stranger could otherwise choose one for whoever clicks the link
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path === "/sign-in/magic-link" && ctx.body?.name !== undefined) {
+          throw new APIError("BAD_REQUEST", { message: "name is not accepted" });
+        }
+      }),
+    },
+
     // Same verified e-mail from another provider links to the existing user
     // (Better Auth only does this when the provider confirms the e-mail).
     // `trustedProviders` is deliberately NOT set: it would link unverified e-mails.
@@ -122,7 +145,7 @@ export function createAuth(config: AuthConfig) {
       user: {
         create: {
           before: async (user) => ({
-            data: { ...user, name: user.name || displayNameFromEmail(user.email) },
+            data: { ...user, name: initialDisplayName(user.name, user.email) },
           }),
         },
       },

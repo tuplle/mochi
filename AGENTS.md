@@ -43,7 +43,7 @@ The list owner must **never** be able to see, directly or indirectly:
 
 This must hold in every channel: database rows, API responses, network tab, sorting/ordering, timestamps, counts, notifications, error messages, and any future push channel.
 
-The owner learns **who** chipped in (names only, for the social aspect), but **never the cost division or when**: only when the owner marks the item as received, as `metadata.contributors` of the owner-safe `item_received` event (names sorted alphabetically). There is deliberately no "gifted" gate: an owner who marks an item received early to peek loses the item from the list for good, which is the agreed price.
+The owner learns **who** chipped in (names only, for the social aspect), but **never the cost division or when**: only when the owner marks the item as received, as `metadata.contributors` of the owner-safe `item_received` event (names sorted alphabetically; `metadata.contributorIds` in the same order exists for account erasure only and is never sent to the owner). There is deliberately no "gifted" gate: an owner who marks an item received early to peek loses the item from the list for good, which is the agreed price.
 
 Accepted limit: link sharing cannot stop an owner from opening their own link with a second e-mail address and joining as a guest. The owner sees the names of the people on the list, so family members can notice an unknown one.
 
@@ -62,7 +62,7 @@ Accepted limit: link sharing cannot stop an owner from opening their own link wi
    - `auto` (default): the database keeps an equal split; n members get `trunc(100/n, 2)` and the **organizer takes the remainder** (3 members: 33.33 + 33.33 + 33.34).
    - `manual`: a hand edit of any share switches the pool to manual. A new member starts with no share (NULL) until the organizer assigns one; a leaving member's share is simply freed. Switching the pool back to `auto` discards the manual shares.
    - Guests outside the pool see the pool and its join mode, **not** its members or shares.
-   - A received gift is history: nobody joins or leaves its pool, and its members keep seeing each other's names and shares ("Finished gifts"), also after one of them leaves the list.
+   - A received gift is history: nobody joins or leaves its pool, and its members keep seeing each other's names and shares ("Finished gifts"), also after one of them leaves the list. The owner can neither edit nor delete its wish (RLS on `list_items`).
 7. The owner cannot reserve or contribute on their own list. The backend must reject such calls regardless of what the UI shows, and the UI must not render those controls for the owner.
 8. Do not let the owner's view differ in ordering, "last updated" timestamps, aggregate counts or error messages based on reservation activity.
 
@@ -72,6 +72,7 @@ Accepted limit: link sharing cannot stop an owner from opening their own link wi
 - A link row is **reusable**: every person who accepts it gets their own membership row. An e-mail invitation is **targeted**: only a signed-in user whose verified e-mail equals `invited_email` can accept it, once.
 - Each share link is its own `list_shares` row with a long, random, unguessable token. Owners must be able to **revoke** a link and generate a new one.
 - The owner sees who joined (names only) and can **remove** a person: their share row stays as `revoked`, so no link lets them back in. Their organizer role moves to the earliest other member; a gift they held alone is freed. Removing says nothing about reservations.
+- E-mail invitations are built (owner list page). At most 20 e-mails per owner in 24 hours, counted by `invite_by_email` (`users.invites_at`, any 24 hours); inviting an address again resends the same link. The owner is never told whether an address belongs to somebody on the list. The link in the e-mail comes from `BETTER_AUTH_URL`, never from the request's Host header. An accepted invitation link still redirects its own user to the list.
 - A `can_reserve` flag exists on shares; there is no UI for view-only links in v1.
 - Invite tokens need rate-limited lookup endpoints.
 
@@ -81,6 +82,8 @@ Accepted limit: link sharing cannot stop an owner from opening their own link wi
 - Optional light nudge: on tab focus or an infrequent poll while the tab is active, run a cheap "any activity since X?" check and show a "new activity, refresh" banner.
 - The feed informs users of what happened while they were away. It must not nag them or drive engagement.
 - Events carry a `visibility_scope` (`owner_safe` / `guest_only`); owners only ever receive `owner_safe` events.
+- Built at `/activity/` (last 50, by day in the server's time zone). Own actions are left out, so on their own list an owner only sees people joining and leaving. Every list guest learns that a wish was reserved or is free again, **never by whom**; who joined or left a gift is told to the members of that pool only (`metadata.poolId`). Events are written by database functions and triggers only.
+- Personal `notices` (join request and its answer, a reserved wish changed (name, price or link) or removed, a list deleted) are in the same feed. They are not tied to the list, are read by their recipient only for 30 days, and `list_deleted` is also e-mailed.
 - Empty-feed first-run state must be explained, or the feed hidden until the user belongs to a shared list.
 
 ### 2.6 Onboarding (decided approach)
@@ -120,7 +123,7 @@ Priority order for this app:
    - If any push channel is ever added, filter per subscriber.
 2. **Side channels:** ordering, timestamps, counts, error messages (see 2.3 rule 8).
 3. **Invite tokens:** long random tokens, revocable, rate-limited lookups, one `list_shares` row per link.
-4. **Auth:** Better Auth does state/PKCE, the Origin check and the `callbackURL` allowlist; `advanced.disableOriginCheck: false` is set explicitly because Better Auth silently skips both checks when `NODE_ENV=test`. Only verified e-mails create users; provider tokens are discarded; minimal scopes. **Anonymous-facing flows must go through `callAuth` (`src/lib/auth.ts`), never `auth.api.*`**: direct API calls skip the rate limiter (12 requests sent 12 e-mails in a test).
+4. **Auth:** Better Auth does state/PKCE, the Origin check and the `callbackURL` allowlist; `advanced.disableOriginCheck: false` is set explicitly because Better Auth silently skips both checks when `NODE_ENV=test`. Only verified e-mails create users; provider tokens are discarded; minimal scopes. Better Auth's `/update-user` is disabled and a magic-link request may not carry a `name`: names are set only through `initialDisplayName` (new account) and `updateDisplayName`. Check every newly enabled Better Auth endpoint for what it lets a user write. **Anonymous-facing flows must go through `callAuth` (`src/lib/auth.ts`), never `auth.api.*`**: direct API calls skip the rate limiter (12 requests sent 12 e-mails in a test).
 5. **Money:** contributors see contribution details only for pools they belong to. **No real payment processing for gifts in v1**; contributions are bookkeeping ("marked as contributed"), which avoids PCI scope.
 6. **Web hygiene:** parameterized queries (Drizzle), CSRF protection, rate limiting on auth and reservation endpoints, HTTPS, secure cookie flags, dependency scanning (the Qwik ecosystem is young).
 7. **Logs and client address:** URLs carry share and sign-in tokens, so log them only through `safeUrl`. The limiter trusts `x-forwarded-for`, so anything handed to `auth.handler` goes through `withClientIp` or `callAuth`. Behind a proxy set `ORIGIN` and `CLIENT_IP_HEADER` (see `.env.example`).
@@ -132,21 +135,22 @@ Priority order for this app:
   - `mochi_admin`: bootstrap superuser, used only by the init script.
   - `mochi_owner`: owns the schema and runs migrations (`DATABASE_URL_MIGRATOR`); **not** a superuser.
   - `mochi_app`: the application at runtime (`DATABASE_URL`); no `SUPERUSER`/`BYPASSRLS`, RLS always applies.
-  - `mochi_auth`: Better Auth only (`DATABASE_URL_AUTH`). It may touch `users`, `sessions`, `accounts`, `verifications` and **nothing else**; `mochi_app` has no access to the three auth tables (no session or OAuth data reachable from product code).
+  - `mochi_auth`: Better Auth only (`DATABASE_URL_AUTH`). It may touch `users`, `sessions`, `accounts`, `verifications` and **nothing else** (plus `take_notice_mails()`, the e-mail queue: it is the only role that may read addresses); `mochi_app` has no access to the three auth tables (no session or OAuth data reachable from product code).
 - Tables use `ENABLE`, **not** `FORCE`, row level security. The `SECURITY DEFINER` helpers (owned by `mochi_owner`) rely on the owner's RLS exemption; this is what breaks policy recursion. Never connect the app as `mochi_owner`.
 - Raw queries (`tx.execute(sql...)`) get the `pg` driver's default types since drizzle-orm 1.0.0-rc.6: `timestamp`, `timestamptz` and `date` arrive as `Date`, not string. Cast to `::text` when a string is expected (as `cleared_at` is), or type the field as `Date`.
 - Every request-scoped transaction must set the identity first. Use the shared helper `withUserContext(db, userId | null, fn)` in `src/lib/db/context.ts`; it uses `set_config('app.current_user_id', $1, true)` (`SET LOCAL` cannot take a bind parameter) and validates the UUID. The identity is `session.user.id` (Better Auth's user id **is** `users.id`); read it with `currentUserId(ev)` from `src/lib/session.ts`.
 - Anonymous requests have `current_app_user_id() = NULL` and RLS returns nothing. Public viewing goes through the narrow definer functions `guest_view_list_by_token` / `guest_view_items_by_token`, which return **no reservation data** (the owner holds their own links and could otherwise read reservations while logged out).
 - Users are created and linked by Better Auth (through `mochi_auth`); `mochi_app` can only `SELECT` from `users` (own row, RLS) and rename itself (`UPDATE (display_name, updated_at)`). Other people's names come from the `user_public_profiles` view.
-- Definer entry points for `mochi_app`: `accept_share_token(token)`, `mark_item_received(item)`, `remove_list_member(list, user)` (these two are the owner's only paths that touch reservations), `leave_pool(pool)`, `leave_list(list)`. Internal functions (`rebalance_pool_equal`, trigger functions) are not executable by any app role.
+- Definer entry points for `mochi_app`: `accept_share_token(token)`, `mark_item_received(item)`, `remove_list_member(list, user)` (these two are the owner's only paths that touch reservations), `leave_pool(pool)`, `leave_list(list)`, `erase_my_account()`, `invite_by_email(list, email, token)`, `is_invitation_token(token)`. Deleting a wish or a list is a plain `DELETE`, editing one a plain `UPDATE`; triggers write the notices. Internal functions (`rebalance_pool_equal`, trigger functions) are not executable by any app role.
 - `mochi_app` has only the rights the app uses: no `INSERT` on `activity_events` (database functions write events), no `UPDATE`/`DELETE` on `reservations`, no `DELETE` on pools, contributions or requests; `UPDATE` is granted per column. Add a right only together with the code that needs it.
 - A trigger on `gift_contributions` locks its pool with `FOR NO KEY UPDATE`: `FOR UPDATE` conflicts with the foreign key check of the new row and two simultaneous joins deadlock.
-- An RLS policy sees the state at the start of the statement. Where a concurrent change matters, a trigger or function locks what it depends on and looks again; lock order is `list_shares` row, then pool, then reservation (contribution rows always after their pool: `setShare` locks the pool first). Foreign key locks and cascades cannot follow that order, so `withUserContext` retries a deadlock victim; its callback must do database work only.
+- An RLS policy sees the state at the start of the statement. Where a concurrent change matters, a trigger or function locks what it depends on and looks again; lock order is the `lists` row (`FOR KEY SHARE`), the `list_shares` row, then pool, then reservation (contribution rows always after their pool: `setShare` locks the pool first). Foreign key locks and cascades cannot follow that order, so `withUserContext` retries a deadlock victim; its callback must do database work only.
 - Join `user_public_profiles` as `cross join lateral (select display_name from user_public_profiles where id = x offset 0)`: a plain join evaluates the view for every user in the database.
 - Every `pg` pool needs an `error` listener, or a database restart kills the process.
 - A query without a `WHERE` on an RLS table runs the policy on every row in the database: filter by the caller's ids (see `listMyLists`).
 - `INSERT ... RETURNING` on `gift_contributions` returns the share as inserted (NULL); in an auto pool a trigger fills it afterwards, so re-select.
 - New tables get **no** privileges until a migration grants them; new functions are not executable by PUBLIC (default privileges) until granted.
+- Production: `mochi_app` must not have `TEMP` on the database (the definer functions' `search_path` does not exclude temporary tables); revoke `ALL ... FROM PUBLIC` as `docker/postgres/init/01-roles.sh` does.
 - Do not commit real passwords; `.env` is git-ignored, `.env.example` documents the variables. Secrets (Better Auth, Google/GitHub, Mailtrap) are entered through the secure secret form, never pasted in chat.
 - Local database: `pnpm db:up` / `db:down` / `db:reset` (podman compose; needs `systemctl --user start podman.socket`). Integration tests (wipe and re-migrate `mochi_test`): `pnpm test.integration` (`test.rls`, `test.auth` for one suite; the files must not run in parallel).
 
@@ -156,7 +160,7 @@ Priority order for this app:
 
 Tables (all UUID primary keys):
 
-- `users` (Better Auth `user`): email (unique), email_verified, display_name (= Better Auth `name`), image.
+- `users` (Better Auth `user`): email (unique), email_verified, display_name (= Better Auth `name`), image, invites_at.
 - `sessions`, `accounts` (provider_id + account_id unique; provider tokens are not stored), `verifications`: Better Auth core tables, only `mochi_auth` can access them.
 - `lists`: owner_id, title, description.
 - `list_items`: list_id, name, description, url, image_url, price, priority, is_cleared, cleared_at.
@@ -166,6 +170,7 @@ Tables (all UUID primary keys):
 - `join_requests`: pool_id, user_id, status (`pending`/`approved`/`declined`). Unique (pool_id, user_id).
 - `gift_contributions`: pool_id, contributor_id, share_percentage (nullable; CHECK 0 < x <= 100), status (`pending`/`confirmed`). Unique (pool_id, contributor_id).
 - `activity_events`: list_id, actor_id, item_id, event_type, visibility_scope, metadata (jsonb).
+- `notices`: user_id (recipient), kind, actor_id, list_id (**no FK**), item_id (**no FK**), list_title, item_name, share, mailed_at.
 
 Rules **not** expressible as DB constraints (all enforced in the database):
 - Sum of `share_percentage` per pool <= 100: **deferred constraint trigger** (checked at commit, pool row locked, so concurrent transactions cannot both pass).
@@ -174,7 +179,7 @@ Rules **not** expressible as DB constraints (all enforced in the database):
 - Organizer transfer only to a current pool member: **RLS `WITH CHECK`**. Members cannot change shares; the organizer cannot re-assign a contribution row (column-level `UPDATE` grant).
 - "Organizer cannot leave without transferring", "last member leaves -> reservation cancelled, item available": `leave_pool` / `leave_list`.
 
-Planned account deletion (GDPR erasure) should be a deliberate backend routine, not an ad-hoc RLS-gated delete.
+An erased account must get nothing new: whatever writes about old data (finished gifts) skips users with `email_verified = false`. Account deletion is `erase_my_account()`, never a `DELETE` on `users` (Better Auth's `deleteUser` stays disabled): the row is kept as "Deleted user" so finished gifts still make sense. A new table or column holding personal data must be added both there and in `exportAccount` (`src/lib/services/account.ts`).
 
 ---
 
@@ -197,19 +202,33 @@ Planned account deletion (GDPR erasure) should be a deliberate backend routine, 
 | `drizzle/migrations/*_pool_split` | Generated: `split_mode`, nullable `share_percentage`. |
 | `drizzle/migrations/*_pool_split_logic` | Custom: split triggers, deferred total check, `leave_pool`, `leave_list`, contributor names in `mark_item_received`. |
 | `drizzle/migrations/*_audit_fixes` | Custom: join deadlock, reserve/received race, finished pools, `remove_list_member`, reduced `mochi_app` rights. |
+| `drizzle/migrations/*_received_gifts_immutable` | Custom: the owner cannot change or delete a received wish. |
+| `drizzle/migrations/*_leave_list_frees_solo_gifts` | Custom: `leave_list` frees gifts held alone. |
+| `drizzle/migrations/*_received_gift_contributor_ids` | Custom: `mark_item_received` also stores contributor ids. |
+| `drizzle/migrations/*_activity_feed` | Custom: who reads which event, triggers that write them. |
+| `drizzle/migrations/*_notices`, `*_notices_and_erasure` | Table; custom: notice triggers, mail queue, `erase_my_account`. |
+| `drizzle/migrations/*_notice_item`, `*_notice_wish_changed` | Column; custom: tells gift members that a reserved wish was changed, one notice per wish. |
+| `drizzle/migrations/*_invite_counter`, `*_invite_by_email` | Columns; custom: the e-mail invitation with its daily limit. |
+| `src/components/edit-dialog.tsx`, `wish-fields.tsx` | Edit popover (saved values come back on every open) and the inputs shared by adding and editing a wish. |
+| `src/lib/notice-mail.ts` | Sends the queued e-mails, in the background (never awaited: timing must not show how many had a gift). |
+| `src/lib/rate-limit.ts` | Per-address limit of the invitation page. |
 | `src/lib/client-ip.ts`, `safe-url.ts` | Visitor address behind a proxy; request paths that are safe to log. |
 | `docker-compose.yml`, `docker/postgres/init/` | Local PostgreSQL 18 and role bootstrap. |
 | `src/lib/db/` | `createDb`, `withUserContext`. |
 | `src/lib/auth.ts`, `auth.server.ts`, `mail.ts`, `session.ts`, `send-web-response.ts` | Better Auth config/factory, process-wide instance, Mailtrap sender (official `mailtrap` SDK; optional `MAILTRAP_SANDBOX_ID`), session helpers, Qwik cookie-safe response writer. |
 | `src/lib/set-cookie.ts` | Parses Better Auth `Set-Cookie` into Qwik's cookie jar (see Known issues: the Node adapter keeps only one raw `Set-Cookie`). |
 | `src/routes/api/auth/[...all]/`, `src/routes/plugin@auth.ts` | Auth endpoints and per-request session resolution. |
+| `src/lib/services/account.ts` | Display name rules (`cleanDisplayName`), the rename, erasure and export. A rename action must also update `session.user.name`, or loaders of the same request show the old one. |
+| `src/lib/services/activity.ts` | The feed query: separate branches for own lists (people only) and lists shared with me. |
 | `src/lib/services/wishlist.ts` | Application services. **Owner functions never read reservation/pool tables; guest functions are the only readers.** All go through `withUserContext`. |
 | `src/lib/commands.ts` | Form-command dispatcher (`runCommand`): maps form fields to services and `UserError` to messages. |
 | `src/lib/redirect.ts` | `safeRedirectPath` (open-redirect guard), `loginUrl`. |
-| `src/routes/` | `layout.tsx` (navbar), `index.tsx` (my lists / create), `login/`, `lists/[id]/` (owner view vs guest view), `join/[token]/` (public preview + join). Internal links use the canonical trailing slash (`/lists/<id>/`). |
+| `src/routes/` | `layout.tsx` (navbar), `index.tsx` (my lists / create), `login/`, `lists/[id]/` (owner view vs guest view), `account/` (display name, data export, account deletion), `activity/` (feed), `join/[token]/` (public preview + join). Internal links use the canonical trailing slash (`/lists/<id>/`). Destructive commands ask first (`ConfirmAction`, native popover); a command that changed nothing throws `UserError` instead of reporting success. Actions that end the session submit with `reloadDocument` (a client-side redirect to the current page shows nothing new). |
 | `tests/rls/`, `tests/auth/`, `tests/services/`, `tests/helpers/` | Integration tests (`pnpm test.integration`): five roles + owner blindness + pool rules; Better Auth flow and guard rails; services and the owner/guest split. |
 | `tests/e2e/smoke.mjs` | HTTP end-to-end test against the built server (`pnpm build && pnpm test.e2e`): sign-in, forms, owner blindness over HTTP, cookies, rate limit. |
 | `src/lib/*.spec.ts` | Unit tests (`pnpm test.unit`). |
+
+Looking at the UI from an agent: if the browser panel is not drawn, drive `firefox --headless --remote-debugging-port` over WebDriver BiDi (Node's `WebSocket`, no new package); activate the tab before a screenshot, and start the built server with `CLIENT_IP_HEADER` so test sign-ins do not share one rate limit.
 
 `drizzle-orm` and `drizzle-kit` are pinned to exact versions on purpose: a range like `^1.0.0-rc.6` also matches hash builds such as `1.0.0-rc.5-ab785fc` (semver sorts them higher), so pnpm silently keeps the old build.
 
@@ -224,18 +243,18 @@ A user sees their own full profile row. For anyone connected through a shared li
 
 Fixed and covered by `tests/`: policy recursion, pool visibility, `user_public_profiles`, anonymous token path, owner "received" flow, pool split and leaving, role isolation, and the findings of the December 2026 repository audit. Still open:
 
-1. **Account deletion vs `gift_pools.organizer_id ON DELETE RESTRICT`.** Deleting a user who organizes a pool is blocked. The erasure routine (to be wired into Better Auth's `deleteUser.beforeDelete`, currently disabled) must transfer or dissolve pools first.
+1. **Notice e-mails are sent at most once.** A failed send or a restart in between loses the e-mail (the feed entry stays).
 2. **Helper functions are callable by `mochi_app`** (policies need that). They only reveal facts about the caller or about pools the caller is a guest of; keep UUIDs unguessable.
-3. **Rate limiting** is on for Better Auth endpoints (in-memory, per instance; the key is the client IP, so deploy behind a proxy that sets it reliably). `guest_view_*_by_token` and `accept_share_token` (the `/join/<token>/` page) still need an application-level limit.
+3. **Rate limiting** is on for Better Auth endpoints (in-memory, per instance; the key is the client IP, so deploy behind a proxy that sets it reliably). `/join/<token>/` allows 30 requests a minute per address (`src/lib/rate-limit.ts`, in memory too). It is the only caller of the token functions (`guest_view_*_by_token`, `accept_share_token`): keep it that way, another path to them would have no limit.
 4. **Qwik Router v2 Node adapter writes response headers with `res.setHeader` in a loop**, so several raw `Set-Cookie` headers overwrite each other (only the last survives), and `send(Response)` stores a whole `Set-Cookie` string as the cookie value. Always set cookies through `ev.cookie` (`applySetCookies`). Re-check after Qwik updates (checked on 2.0.0-rc.6, unchanged from rc.5: cookie-jar cookies are written as an array, raw headers are still overwritten and `send(Response)` still stores the whole string, so the workaround stays).
 5. Better Auth skips the Origin/`callbackURL` checks when `NODE_ENV=test`; `advanced.disableOriginCheck: false` is set explicitly and covered by tests.
-6. Not built yet in the UI: activity feed, e-mail invitations, view-only links, account deletion, editing/deleting a list, editing items.
+6. **Rare deadlock between removing a wish and leaving its gift** (the feed triggers lock `list_items` through the foreign key while the leaver holds the pool). `withUserContext` retries it, so the only effect is a delay of about a second. Accepted. Under heavy concurrency on one list (about 10 simultaneous actions) an account erasure can lose all three tries; the user gets an error and can repeat it.
+7. Not built yet in the UI: view-only links.
 
 ---
 
 ## 9. Open questions
 
-- Email-invite sending flow and UI (the database side is done: targeted invitations).
 - Received gifts (built): cleared items stay in the DB (`is_cleared`, `cleared_at`), the owner has a collapsed "Received gifts" section with name, date and contributor names, guests do not see cleared items in the list, pool members see them under "Finished gifts", no automatic retention (deleted with the list or the account).
 - Production provisioning of the `mochi_*` roles and secrets (Dockerfile and CI are not written yet).
 
@@ -243,7 +262,6 @@ Fixed and covered by `tests/`: policy recursion, pool visibility, `user_public_p
 
 ## 10. Next steps
 
-1. The vertical slice exists (sign-in, lists, items, share link, join, reserve, pools, received gifts). Next: the activity feed with the focus-based refresh banner, list/item editing, e-mail invitations, and a visual pass in the browser (the UI has been verified by HTTP tests only, not by eye). Read data through `withUserContext` only.
+1. The vertical slice exists (sign-in, lists, items, share link, join, reserve, pools, received gifts). The activity feed, list and wish editing, list deletion, account deletion, data export and e-mail invitations are built. Next: a visual pass in the browser (the UI has been verified by HTTP tests only, not by eye). Read data through `withUserContext` only.
 2. Wire the real providers: Google and GitHub client credentials, Mailtrap sender (enter secrets through the secure form).
-3. Application-level rate limits for the token functions.
-4. Write the privacy policy and the account export/deletion routine before the first real user.
+3. Write the privacy policy before the first real user.

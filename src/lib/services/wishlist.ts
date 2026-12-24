@@ -11,9 +11,10 @@ import { randomBytes } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { withUserContext } from "../db/context";
+import type { MailSender } from "../mail";
 
 type Row = Record<string, unknown>;
-const rows = <T extends Row>(res: { rows: unknown[] }) => res.rows as T[];
+export const rows = <T extends Row>(res: { rows: unknown[] }) => res.rows as T[];
 
 export class UserError extends Error {
   constructor(message: string) {
@@ -55,17 +56,22 @@ export interface ItemInput {
 }
 
 export function cleanText(value: unknown, max: number): string | null {
-  const text = typeof value === "string" ? value.trim() : "";
+  // a form sends line breaks as CRLF, the browser's `maxlength` counts them as one character
+  const text = typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim() : "";
   return text ? text.slice(0, max) : null;
 }
 
 /** Only http(s) links are accepted: a `javascript:` URL rendered as an href would be an XSS vector. */
 export function cleanUrl(value: unknown): string | null {
-  const text = cleanText(value, 2000);
-  if (!text) return null;
+  // never shortened, and the limit is on the result too: encoding makes a link longer,
+  // and what is stored has to pass again unchanged when the wish is edited
+  const max = 8000;
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text || text.length > max) return null;
   try {
     const url = new URL(text);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.toString() : null;
+    const out = url.toString();
+    return (url.protocol === "http:" || url.protocol === "https:") && out.length <= max ? out : null;
   } catch {
     return null;
   }
@@ -105,14 +111,18 @@ export async function listMyLists(db: Db, userId: string): Promise<ListSummary[]
   );
 }
 
+function listFields(input: { title: unknown; description?: unknown }) {
+  const title = cleanText(input.title, 120);
+  if (!title) throw new UserError("Give the list a title.");
+  return { title, description: cleanText(input.description, 1000) };
+}
+
 export async function createList(
   db: Db,
   userId: string,
   input: { title: unknown; description?: unknown },
 ): Promise<string> {
-  const title = cleanText(input.title, 120);
-  if (!title) throw new UserError("Give the list a title.");
-  const description = cleanText(input.description, 1000);
+  const { title, description } = listFields(input);
   return withUserContext(
     db,
     userId,
@@ -166,6 +176,8 @@ export interface OwnerListView {
   items: OwnerItem[];
   received: ReceivedItem[];
   links: ShareLink[];
+  /** E-mail invitations nobody has accepted yet. */
+  invitations: { id: string; email: string }[];
   /** People who joined the list. Names only, ordered by name: nothing here moves with reservations. */
   people: Person[];
 }
@@ -212,6 +224,13 @@ export async function ownerListView(db: Db, userId: string, listId: string): Pro
         order by created_at, id`),
     ).map((r) => ({ id: r.id, token: r.token, status: r.status, canReserve: r.can_reserve }));
 
+    const invitations = rows<{ id: string; email: string }>(
+      await tx.execute(sql`
+        select id, invited_email as email from list_shares
+        where list_id = ${listId} and user_id is null and invited_email is not null and status = 'pending'
+        order by created_at, id`),
+    );
+
     const people = rows<{ user_id: string; name: string }>(
       await tx.execute(sql`
         select s.user_id, u.display_name as name
@@ -227,26 +246,83 @@ export async function ownerListView(db: Db, userId: string, listId: string): Pro
       items: items.map((r) => ({ id: r.id, name: r.name, description: r.description, url: r.url, price: r.price })),
       received,
       links,
+      invitations,
     };
   });
 }
 
-export async function addItem(db: Db, userId: string, listId: string, input: Record<string, unknown>): Promise<void> {
+/** Everything on it goes; the database tells the members of the gifts (see notice_list_deleted). */
+export async function deleteList(db: Db, userId: string, listId: string): Promise<void> {
+  const removed = await withUserContext(db, userId, async (tx) =>
+    rows(await tx.execute(sql`delete from lists where id = ${listId} returning id`)),
+  ).catch(translate);
+  if (removed.length === 0) throw new UserError("That is no longer there.");
+}
+
+export async function updateList(
+  db: Db,
+  userId: string,
+  listId: string,
+  input: { title: unknown; description?: unknown },
+): Promise<void> {
+  const { title, description } = listFields(input);
+  const changed = await withUserContext(db, userId, async (tx) =>
+    rows(
+      await tx.execute(sql`update lists set title = ${title}, description = ${description}, updated_at = now()
+                           where id = ${listId} returning id`),
+    ),
+  ).catch(translate);
+  if (changed.length === 0) throw new UserError("That is no longer there.");
+}
+
+function itemFields(input: Record<string, unknown>) {
   const name = cleanText(input.name, 160);
   if (!name) throw new UserError("Give the item a name.");
   const price = cleanPrice(input.price);
   if (!price && cleanText(input.price, 20)) throw new UserError("Write the price as a number, for example 89.90.");
+  return { name, price, url: cleanUrl(input.url), description: cleanText(input.description, 1000) };
+}
+
+export async function addItem(db: Db, userId: string, listId: string, input: Record<string, unknown>): Promise<void> {
+  const { name, description, url, price } = itemFields(input);
   await withUserContext(db, userId, (tx) =>
     tx.execute(sql`
       insert into list_items (list_id, name, description, url, price)
-      values (${listId}, ${name}, ${cleanText(input.description, 1000)}, ${cleanUrl(input.url)}, ${price})`),
+      values (${listId}, ${name}, ${description}, ${url}, ${price})`),
   ).catch(translate);
 }
 
+/**
+ * The same for a free and a reserved wish: the owner must see no difference.
+ * The database tells the members of the gift (see notice_wish_changed).
+ */
+export async function updateItem(
+  db: Db,
+  userId: string,
+  itemId: string,
+  input: Record<string, unknown>,
+): Promise<void> {
+  const { name, description, url, price } = itemFields(input);
+  // dropping it silently, as on adding, would wipe the saved link
+  if (!url && cleanText(input.url, 1)) throw new UserError("Write the link as a full address, starting with https://.");
+  const changed = await withUserContext(db, userId, async (tx) =>
+    rows(
+      await tx.execute(sql`
+        update list_items
+        set name = ${name}, description = ${description}, url = ${url}, price = ${price}, updated_at = now()
+        where id = ${itemId} returning id`),
+    ),
+  ).catch(translate);
+  // RLS hides what may not be edited (a received gift), so nothing happens without an error
+  if (changed.length === 0) throw new UserError("That is no longer there.");
+}
+
 export async function removeItem(db: Db, userId: string, itemId: string): Promise<void> {
-  await withUserContext(db, userId, (tx) => tx.execute(sql`delete from list_items where id = ${itemId}`)).catch(
-    translate,
-  );
+  const removed = await withUserContext(db, userId, async (tx) =>
+    rows(await tx.execute(sql`delete from list_items where id = ${itemId} returning id`)),
+  ).catch(translate);
+  // RLS hides what may not be deleted (a received gift), so nothing happens without an error
+  if (removed.length === 0) throw new UserError("That is no longer there.");
 }
 
 export async function markItemReceived(db: Db, userId: string, itemId: string): Promise<void> {
@@ -263,10 +339,61 @@ export async function createShareLink(db: Db, userId: string, listId: string): P
 }
 
 export async function revokeShareLink(db: Db, userId: string, linkId: string): Promise<void> {
-  await withUserContext(db, userId, (tx) =>
-    tx.execute(sql`update list_shares set status = 'revoked', revoked_at = now()
-                   where id = ${linkId} and user_id is null and invited_email is null`),
+  const revoked = await withUserContext(db, userId, async (tx) =>
+    rows(
+      await tx.execute(sql`update list_shares set status = 'revoked', revoked_at = now()
+                           where id = ${linkId} and user_id is null returning id`),
+    ),
   ).catch(translate);
+  // an invitation accepted meanwhile is a membership now: saying "withdrawn" would mislead
+  if (revoked.length === 0) throw new UserError("It was already used or removed. Check who is on the list.");
+}
+
+/** How invitations leave: the sender and the public origin (never taken from the request's Host header). */
+export interface Mailing {
+  send: MailSender;
+  origin: string;
+}
+
+const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
+
+/**
+ * Sends an invitation only that address can accept. Inviting it again sends the
+ * same link. The database counts the daily limit (see `invite_by_email`).
+ */
+export async function inviteByEmail(
+  db: Db,
+  userId: string,
+  listId: string,
+  rawEmail: unknown,
+  { send, origin }: Mailing,
+): Promise<void> {
+  const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+  if (email.length > 254 || !EMAIL.test(email))
+    throw new UserError("Write an e-mail address, for example anna@example.com.");
+  const invitation = await withUserContext(
+    db,
+    userId,
+    async (tx) =>
+      rows<{ token: string; title: string; inviter: string }>(
+        await tx.execute(sql`
+        select invite_by_email(${listId}, ${email}, ${randomBytes(32).toString("base64url")}) as token,
+               (select title from lists where id = ${listId}) as title,
+               (select display_name from users where id = current_app_user_id()) as inviter`),
+      )[0],
+  ).catch(translate);
+
+  // both are typed by a user and end up in a subject line
+  const [title, inviter] = [invitation.title, invitation.inviter].map((text) => text.replace(/\s+/g, " "));
+  const url = new URL(`/join/${invitation.token}/`, origin);
+  await send({
+    to: email,
+    subject: `${inviter} shared a wishlist with you: ${title}`,
+    text: `${inviter} invited you to the wishlist “${title}” on Mochi.\n\nOpen it here:\n${url}\n\nTo reserve a gift or to split one, sign in with this e-mail address (${email}).\n\nIf you do not know ${inviter}, ignore this message.\n`,
+  }).catch((error: unknown) => {
+    console.error("sending an invitation failed:", (error as Error).message);
+    throw new UserError("The e-mail could not be sent. Try again later.");
+  });
 }
 
 /** Removes a person from the list for good. Says nothing about what they had reserved. */
@@ -284,14 +411,18 @@ export interface PublicListView {
   title: string;
   description: string | null;
   ownerName: string;
+  /** Sent to one e-mail address: only that one can join. */
+  invitation: boolean;
   items: { id: string; name: string; description: string | null; url: string | null; price: string | null }[];
 }
 
 export async function publicListByToken(db: Db, token: string): Promise<PublicListView | null> {
   if (!token || token.length > 200) return null;
   return withUserContext(db, null, async (tx) => {
-    const list = rows<{ title: string; description: string | null; owner_display_name: string }>(
-      await tx.execute(sql`select title, description, owner_display_name from guest_view_list_by_token(${token})`),
+    const list = rows<{ title: string; description: string | null; owner_display_name: string; invitation: boolean }>(
+      await tx.execute(sql`
+        select title, description, owner_display_name, is_invitation_token(${token}) as invitation
+        from guest_view_list_by_token(${token})`),
     )[0];
     if (!list) return null;
     const items = rows<{
@@ -305,7 +436,13 @@ export async function publicListByToken(db: Db, token: string): Promise<PublicLi
         sql`select id, name, description, url, price::text as price from guest_view_items_by_token(${token})`,
       ),
     );
-    return { title: list.title, description: list.description, ownerName: list.owner_display_name, items };
+    return {
+      title: list.title,
+      description: list.description,
+      ownerName: list.owner_display_name,
+      invitation: list.invitation,
+      items,
+    };
   });
 }
 
@@ -320,6 +457,18 @@ export async function acceptShare(db: Db, userId: string, token: string): Promis
     if (pgError(e).message === "owner of the list") throw new UserError("This is your own list.");
     if (/invalid share token/.test(pgError(e).message)) throw new UserError("This link is not valid any more.");
     return translate(e);
+  });
+}
+
+/** The list the caller already joined with this very link: an accepted invitation is used up. */
+export async function joinedListByToken(db: Db, userId: string, token: string): Promise<string | null> {
+  return withUserContext(db, userId, async (tx) => {
+    const found = rows<{ list_id: string }>(
+      await tx.execute(sql`
+        select list_id from list_shares
+        where token = ${token} and user_id = current_app_user_id() and status = 'accepted'`),
+    )[0];
+    return found?.list_id ?? null;
   });
 }
 

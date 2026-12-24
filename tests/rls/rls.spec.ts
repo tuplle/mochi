@@ -117,10 +117,11 @@ beforeAll(async () => {
     )
   )[0].id as string;
   await q(id.g1, `insert into gift_contributions (pool_id, contributor_id) values ('${poolId}','${id.g1}')`);
+  // the reservation and the wishes above logged their own events; this one happens inside the pool
   await asAdmin(
-    `insert into activity_events (list_id, actor_id, item_id, event_type, visibility_scope) values
-       ($1,$2,$3,'item_reserved','guest_only'), ($1,$4,null,'item_added','owner_safe')`,
-    [id.list, id.g1, id.itemReserved, id.owner],
+    `insert into activity_events (list_id, actor_id, item_id, event_type, visibility_scope, metadata) values
+       ($1,$2,$3,'pool_joined','guest_only', jsonb_build_object('poolId', $4::uuid))`,
+    [id.list, id.g1, id.itemReserved, poolId],
   );
 }, 120_000);
 
@@ -139,8 +140,8 @@ describe("owner blindness (central invariant)", () => {
 
   it("the owner sees only owner_safe activity", async () => {
     const rows = await q(id.owner, "select event_type, visibility_scope from activity_events");
-    expect(rows.map((r) => r.visibility_scope)).toEqual(["owner_safe"]);
-    expect(await count(id.owner, "activity_events", "event_type = 'item_reserved'")).toBe(0);
+    expect(new Set(rows.map((r) => r.visibility_scope))).toEqual(new Set(["owner_safe"]));
+    expect(await count(id.owner, "activity_events", "event_type in ('item_reserved', 'pool_joined')")).toBe(0);
   });
 
   it("the owner cannot reserve, join a pool, or forge guest-only activity", async () => {
@@ -201,9 +202,12 @@ describe("accepted guests", () => {
     }
   });
 
-  it("guest-only activity is visible to members of that item's pool only", async () => {
-    expect(await count(id.g1, "activity_events")).toBe(2);
-    expect(await count(id.g2, "activity_events")).toBe(1); // guest, but not in the pool
+  it("a reservation is news for every guest, what happens inside a gift only for its members", async () => {
+    const reserved = await count(id.g1, "activity_events", "event_type = 'item_reserved'");
+    expect(reserved).toBeGreaterThan(0);
+    expect(await count(id.g2, "activity_events", "event_type = 'item_reserved'")).toBe(reserved);
+    expect(await count(id.g1, "activity_events", "event_type = 'pool_joined'")).toBe(1);
+    expect(await count(id.g2, "activity_events", "event_type = 'pool_joined'")).toBe(0); // guest, but not in the pool
   });
 
   it("the app role has no rights it does not need", async () => {
@@ -569,8 +573,9 @@ describe("owner marks an item as received", () => {
     const events = await q(id.owner, "select item_id, metadata from activity_events where event_type = 'item_received'");
     const byItem = Object.fromEntries(events.map((e) => [e.item_id, e.metadata]));
     // members at the end of the pool tests: the organizer and one more member
-    expect(byItem[id.itemReserved]).toEqual({ contributors: ["Gabo Guest", "Gita G."] });
-    expect(byItem[id.itemFree]).toEqual({ contributors: [] }); // same shape for an item nobody reserved
+    // the ids are in the order of the names (see account.spec.ts)
+    expect(byItem[id.itemReserved]).toEqual({ contributors: ["Gabo Guest", "Gita G."], contributorIds: [expect.any(String), expect.any(String)] });
+    expect(byItem[id.itemFree]).toEqual({ contributors: [], contributorIds: [] }); // same shape for an item nobody reserved
     expect(JSON.stringify(events)).not.toMatch(/share|percent|%|\d{2}\.\d{2}/);
   });
 

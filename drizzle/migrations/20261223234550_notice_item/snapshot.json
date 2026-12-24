@@ -1,0 +1,47 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "4254ee85-c5f2-4ea5-9236-031f2ba03fcd",
+  "prevIds": [
+    "835a8c8c-9c53-4548-a55e-dac831d24ee8"
+  ],
+  "footprints": [
+    {
+      "statementType": "add_column",
+      "statementTarget": [
+        "column",
+        "public",
+        "notices",
+        "item_id"
+      ],
+      "writes": [
+        "s|col|public.notices.item_id",
+        "n|col|public.notices.item_id",
+        "e|col|public.notices.item_id"
+      ],
+      "reads": [
+        "n|tbl|public.notices",
+        "n|sch|public"
+      ]
+    }
+  ],
+  "deltas": [
+    {
+      "op": "create",
+      "row": {
+        "schema": "public",
+        "table": "notices",
+        "name": "item_id",
+        "type": "uuid",
+        "typeSchema": null,
+        "notNull": false,
+        "dimensions": 0,
+        "default": null,
+        "generated": null,
+        "identity": null,
+        "entityType": "columns"
+      }
+    }
+  ]
+}

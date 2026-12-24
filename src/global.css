@@ -1,3 +1,18 @@
 @import "tailwindcss";
 
-@plugin "daisyui"
+@plugin "daisyui";
+
+/* a success message fades away by itself, without JavaScript */
+@theme {
+  --animate-toast: toast-out 5s forwards;
+  @keyframes toast-out {
+    0%,
+    80% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      visibility: hidden;
+    }
+  }
+}

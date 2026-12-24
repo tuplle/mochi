@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { callAuth, createAuth, displayNameFromEmail, stripProviderTokens, validateVerifiedEmail, withClientIp } from "../../src/lib/auth";
+import { callAuth, createAuth, displayNameFromEmail, initialDisplayName, stripProviderTokens, validateVerifiedEmail, withClientIp } from "../../src/lib/auth";
 import { createDb } from "../../src/lib/db/client";
 import { withUserContext } from "../../src/lib/db/context";
 import { resetTestDb, testUrls } from "../helpers/db";
@@ -30,19 +30,19 @@ const { db, pool: appPool } = createDb(urls.app);
 const owner = new Pool({ connectionString: urls.migrator });
 const rows = async (text: string, params: unknown[] = []) => (await owner.query(text, params)).rows;
 
-const post = (path: string, body: unknown) =>
+const post = (path: string, body: unknown, ip?: string) =>
   auth.handler(
     new Request(BASE + path, {
       method: "POST",
-      headers: { "content-type": "application/json", origin: BASE },
+      headers: { "content-type": "application/json", origin: BASE, ...(ip ? { "x-forwarded-for": ip } : {}) },
       body: JSON.stringify(body),
     }),
   );
 
 /** Requests a magic link and returns the URL that was "e-mailed". */
-async function requestMagicLink(email: string): Promise<string> {
+async function requestMagicLink(email: string, ip?: string): Promise<string> {
   const before = sent.length;
-  const res = await post("/api/auth/sign-in/magic-link", { email, callbackURL: "/" });
+  const res = await post("/api/auth/sign-in/magic-link", { email, callbackURL: "/" }, ip);
   expect(res.status).toBe(200);
   // the mail is sent without being awaited
   for (let i = 0; i < 50 && sent.length === before; i++) await new Promise((r) => setTimeout(r, 20));
@@ -53,8 +53,8 @@ async function requestMagicLink(email: string): Promise<string> {
 }
 
 /** Follows the magic link and returns the `Cookie` header for the new session. */
-async function signInWith(link: string): Promise<{ cookie: string; response: Response }> {
-  const response = await auth.handler(new Request(link, { headers: { origin: BASE } }));
+async function signInWith(link: string, ip?: string): Promise<{ cookie: string; response: Response }> {
+  const response = await auth.handler(new Request(link, { headers: { origin: BASE, ...(ip ? { "x-forwarded-for": ip } : {}) } }));
   const cookies = response.headers.getSetCookie().map((c) => c.split(";")[0]);
   return { cookie: cookies.join("; "), response };
 }
@@ -254,7 +254,7 @@ describe("guard rails", () => {
         const res = await limited.handler(
           new Request(BASE + "/api/auth/sign-in/magic-link", {
             method: "POST",
-            headers: { "content-type": "application/json", origin: BASE, "x-forwarded-for": "203.0.113.7" },
+            headers: { "content-type": "application/json", origin: BASE, "x-forwarded-for": "198.51.100.71" },
             body: JSON.stringify({ email: `rl-${i}@example.test` }),
           }),
         );
@@ -265,5 +265,41 @@ describe("guard rails", () => {
     } finally {
       await pool.end();
     }
+  });
+});
+
+describe("the display name cannot get around the rules", () => {
+  const nameOf = async (email: string) => (await rows("select display_name from users where email = $1", [email]))[0]?.display_name;
+
+  it("Better Auth's own update endpoint is off", async () => {
+    const email = `up-${randomUUID().slice(0, 8)}@example.test`;
+    const link = await requestMagicLink(email, "192.0.2.71");
+    const { cookie } = await signInWith(link, "192.0.2.71");
+    const res = await auth.handler(
+      new Request(BASE + "/api/auth/update-user", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: BASE, cookie },
+        body: JSON.stringify({ name: "\u202Eevil" }),
+      }),
+    );
+    expect(res.status).toBe(404);
+    expect(await nameOf(email)).toBe(displayNameFromEmail(email));
+  });
+
+  it("whoever asks for a sign-in link cannot choose the name", async () => {
+    const email = `named-${randomUUID().slice(0, 8)}@example.test`;
+    const res = await post("/api/auth/sign-in/magic-link", { email, name: "Chosen by a stranger", callbackURL: "/" }, "192.0.2.72");
+    expect(res.status).toBe(400);
+  });
+
+  it("a name from a sign-in provider is cleaned or replaced", () => {
+    expect(initialDisplayName("  Ann \n Lee ", "ann@example.test")).toBe("Ann Lee");
+    expect(initialDisplayName("\u202Eevil", "ann@example.test")).toBe("ann");
+    expect(initialDisplayName("x".repeat(100), "ann@example.test")).toBe("ann");
+    expect(initialDisplayName("", "ann@example.test")).toBe("ann");
+  });
+
+  it("a long e-mail address gives a name that can be saved", () => {
+    expect(displayNameFromEmail(`${"a".repeat(64)}@example.test`)).toBe("a".repeat(60));
   });
 });

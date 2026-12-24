@@ -1,11 +1,12 @@
 import type { Db } from "./db/client";
 import {
   UserError,
-  acceptShare,
   addItem,
   createList,
+  deleteList,
   createShareLink,
   decideJoinRequest,
+  inviteByEmail,
   joinPool,
   leaveList,
   leavePool,
@@ -18,6 +19,9 @@ import {
   setShare,
   setSplitMode,
   transferOrganizer,
+  updateItem,
+  updateList,
+  type Mailing,
 } from "./services/wishlist";
 
 export type CommandResult = { ok: true; message?: string; redirectTo?: string } | { ok: false; message: string };
@@ -35,7 +39,7 @@ const oneOf = <T extends string>(value: string, allowed: readonly T[]): T => {
  * word; this layer only maps form fields to service calls and `UserError`s to
  * messages. Unexpected errors are rethrown (and become a 500), never shown.
  */
-export async function runCommand(db: Db, userId: string, form: Form): Promise<CommandResult> {
+export async function runCommand(db: Db, userId: string, form: Form, mailing?: Mailing): Promise<CommandResult> {
   const cmd = text(form, "cmd");
   try {
     switch (cmd) {
@@ -44,18 +48,31 @@ export async function runCommand(db: Db, userId: string, form: Form): Promise<Co
         return { ok: true, redirectTo: `/lists/${id}/` };
       }
       // ---- owner ----
+      case "deleteList":
+        await deleteList(db, userId, text(form, "listId"));
+        return { ok: true, redirectTo: "/" };
+      case "editList":
+        await updateList(db, userId, text(form, "listId"), { title: form.title, description: form.description });
+        return { ok: true, message: "List saved." };
+      case "editItem":
+        await updateItem(db, userId, text(form, "itemId"), form);
+        return { ok: true, message: "Wish saved." };
       case "addItem":
         await addItem(db, userId, text(form, "listId"), form);
         return { ok: true };
       case "removeItem":
         await removeItem(db, userId, text(form, "itemId"));
-        return { ok: true };
+        return { ok: true, message: "Wish removed." };
       case "receive":
         await markItemReceived(db, userId, text(form, "itemId"));
         return { ok: true, message: "Marked as received." };
       case "createLink":
         await createShareLink(db, userId, text(form, "listId"));
         return { ok: true };
+      case "invite":
+        if (!mailing) throw new UserError("Unknown action.");
+        await inviteByEmail(db, userId, text(form, "listId"), form.email, mailing);
+        return { ok: true, message: "Invitation sent." };
       case "revokeLink":
         await revokeShareLink(db, userId, text(form, "linkId"));
         return { ok: true, message: "The link no longer works." };
@@ -63,8 +80,6 @@ export async function runCommand(db: Db, userId: string, form: Form): Promise<Co
         await removeMember(db, userId, text(form, "listId"), text(form, "userId"));
         return { ok: true, message: "Removed from the list." };
       // ---- guest ----
-      case "join":
-        return { ok: true, redirectTo: `/lists/${await acceptShare(db, userId, text(form, "token"))}/` };
       case "reserve":
         await reserveItem(db, userId, text(form, "itemId"));
         return { ok: true, message: "Reserved. You are organizing this gift." };

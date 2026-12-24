@@ -85,7 +85,7 @@ class Client {
       if (/max-age=0/i.test(c) || value === "") this.jar.delete(name); else this.jar.set(name, value);
     }
     const text = res.status >= 300 && res.status < 400 ? "" : await res.text();
-    return { status: res.status, location: res.headers.get("location"), text };
+    return { status: res.status, location: res.headers.get("location"), text, headers: res.headers };
   }
   get(path) { return this.req(path); }
   /** posts the Qwik action form on `page` whose markup contains `marker` (the navbar sign-out form is always first) */
@@ -99,6 +99,13 @@ class Client {
     return this.req(`${page}?qaction=${id}`, { form });
   }
 }
+
+/** every form that sends `cmd` sits in a popover, so one click cannot run it */
+const confirmed = (html, cmd) => {
+  const forms = html.split("<form").length > 1 ? html.match(new RegExp(`name="cmd"[^>]*value="${cmd}"|value="${cmd}"[^>]*name="cmd"`, "g")) ?? [] : [];
+  const inPopover = html.match(new RegExp(`<div(?=[^>]*\\spopover)[^>]*>(?:(?!</form>)[\\s\\S])*?value="${cmd}"`, "g")) ?? [];
+  return forms.length > 0 && inPopover.length === forms.length;
+};
 
 const sentLinks = () => [...readFileSync(logPath, "utf8").matchAll(/http[^\s"]*magic-link\/verify[^\s"]*/g)].map((m) => m[0]);
 
@@ -227,6 +234,17 @@ try {
   await gus.act(listPath, { cmd: "transfer", poolId, userId: await field(gus, "userId", "Share of gita") });
   check("and back", (await guest.get(listPath)).text.includes("You are organizing this gift"));
 
+  console.log("## confirmations");
+  const guestPage = (await guest.get(listPath)).text;
+  for (const cmd of ["leavePool", "leaveList"]) check(`guest: ${cmd} asks first`, confirmed(guestPage, cmd));
+  const ownerPage = (await owner.get(listPath)).text;
+  for (const cmd of ["receive", "removeItem", "revokeLink", "removeMember"]) check(`owner: ${cmd} asks first`, confirmed(ownerPage, cmd));
+  check("share input validates in the browser", /<input(?=[^>]*name="percent")[^>]*pattern=/.test(guestPage));
+  check("wish name cannot be only spaces", /<input(?=[^>]*name="name")[^>]*pattern=/.test(ownerPage));
+
+  check("an organizer with others is told to hand over, without a dead button", guestPage.includes("Hand over organizing to someone else first") && !/btn-error[^>]*>\s*Leave gift/.test(guestPage));
+  check("leaving the list is explained to an organizer with others, without a dead button", guestPage.includes("Others joined a gift you organize") && !/btn-error[^>]*>\s*Leave list/.test(guestPage));
+
   console.log("## owner removes a person");
   const beforeRemoval = (await owner.get(listPath)).text;
   check("owner sees who is on the list", beforeRemoval.includes("People on this list") && /gus-\d+/.test(beforeRemoval));
@@ -242,12 +260,137 @@ try {
   const after = (await owner.get(listPath)).text;
   check("owner's reserve attempt is rejected with a clear message", attempt.status === 200 && attempt.text.includes("You are not allowed to do that."), String(attempt.status));
   check("still free of reservation data after the attempt", !/Reserved|organiz/i.test(after));
+  check("the message is a toast", /class="toast[\s\S]*?You are not allowed to do that\./.test(attempt.text));
+  check("a faded toast does not swallow clicks", /class="toast [^"]*pointer-events-none/.test(attempt.text));
 
   console.log("## received gift");
   await owner.act(listPath, { cmd: "receive", itemId: bikeId });
   const rec = (await owner.get(listPath)).text;
   check("owner sees 'Received gifts' with the contributor's name", rec.includes("Received gifts") && /From gita-\d+/.test(rec));
   check("contributor shares are not shown to the owner", !/\d\d(\.\d+)?\s?%/.test(rec));
+
+  console.log("## display name");
+  const card = "How should we call you?";
+  const accountLink = (name) => new RegExp(`href="/account/"[^>]*>(?:(?!</a>)[\\s\\S])*${name}`);
+  const nora = new Client();
+  await signIn(nora, `nora-${Date.now()}@example.test`);
+  const noraHome = (await nora.get("/")).text;
+  check("a new user is asked how to be called", noraHome.includes(card));
+  check("the name in the navbar links to the account page", accountLink("nora-\\d+").test(noraHome));
+  await nora.act("/", {}, "Not now");
+  check("closing the card is remembered", !(await nora.get("/")).text.includes(card));
+  await nora.act(joinPath, {}, "Join this list");
+  const renamed = await nora.act("/account/", { name: "  Nora   Novak " });
+  check("renaming says so", renamed.status === 200 && renamed.text.includes("Name saved."), String(renamed.status));
+  check("and the same page already shows the new name", accountLink("Nora Novak").test(renamed.text));
+  check("others see the new name", (await owner.get(listPath)).text.includes("Nora Novak"));
+  check("an empty name is refused", (await nora.act("/account/", { name: "   " })).text.includes("Enter your name."));
+  check("a too long name is refused", (await nora.act("/account/", { name: "x".repeat(61) })).text.includes("at most 60 characters"));
+  check("the account page has no e-mail address in it", !/nora-\d+@example\.test/.test((await nora.get("/account/")).text));
+  const gate2 = await new Client().get("/account/");
+  check("the account page needs sign-in", gate2.status === 302 && gate2.location?.includes("redirectTo=%2Faccount%2F"), gate2.location);
+
+  const pia = new Client();
+  const piaName = `pia-${Date.now()}`;
+  await signIn(pia, `${piaName}@example.test`);
+  await pia.act("/", { name: piaName });
+  check("keeping the suggested name closes the card too", !(await pia.get("/")).text.includes(card));
+
+  console.log("## activity");
+  const ownerFeed = (await owner.get("/activity/")).text;
+  check("the navbar links to the activity page", /href="\/activity\/"/.test(ownerFeed));
+  check("the owner hears who joined", /gita-\d+ joined your list/.test(ownerFeed));
+  check("and nothing about gifts or own actions", !/was reserved|is free again|the gift for| added | received Mountain/.test(ownerFeed));
+  const guestFeed = (await guest.get("/activity/")).text;
+  check("a guest reads about wishes and gifts", /olga-\d+ added Mountain bike/.test(guestFeed) && /joined the gift for Mountain bike/.test(guestFeed) && /olga-\d+ received Mountain bike/.test(guestFeed));
+  check("but not about own actions", !/gita-\d+ (joined|left) /.test(guestFeed));
+  const quiet = new Client();
+  await signIn(quiet, `quiet-${Date.now()}@example.test`);
+  check("a newcomer is told what will show up", (await quiet.get("/activity/")).text.includes("Nothing here yet"));
+  const gate3 = await new Client().get("/activity/");
+  check("the activity page needs sign-in", gate3.status === 302 && gate3.location?.includes("redirectTo=%2Factivity%2F"), gate3.location);
+
+  console.log("## removing and deleting what others have gifts on");
+  const temp = new URL((await owner.act("/", { title: "Temp list" })).location, BASE).pathname;
+  await owner.act(temp, { cmd: "addItem", name: "Telescope" });
+  await owner.act(temp, { cmd: "addItem", name: "Binoculars" });
+  await owner.act(temp, { cmd: "createLink" });
+  const tempJoin = new URL((await owner.get(temp)).text.match(/http:\/\/localhost:3996\/join\/[A-Za-z0-9_-]+/)[0]).pathname + "/";
+  const rex = new Client();
+  const rexEmail = `rex-${Date.now()}@example.test`;
+  await signIn(rex, rexEmail);
+  await rex.act(tempJoin, {}, "Join this list");
+  const wishIds = async () => {
+    const html = (await rex.get(temp)).text;
+    return [...new Set([...html.matchAll(/name="itemId"[^>]*value="([0-9a-f-]{36})"|value="([0-9a-f-]{36})"[^>]*name="itemId"/g)].map((m) => m[1] ?? m[2]))];
+  };
+  const tempWishes = await wishIds(); // Telescope, Binoculars
+  for (const id of tempWishes) await rex.act(temp, { cmd: "reserve", itemId: id });
+
+  // editing: the Binoculars are reserved, the owner must not notice
+  const binoculars = tempWishes[1];
+  const edit = (fields) => owner.act(temp, { cmd: "editItem", itemId: binoculars, name: "Binoculars", url: "", price: "", description: "", ...fields }, 'value="editItem"');
+  const saved = await edit({ price: "80", url: "https://shop.example/bino", description: "8x42" });
+  check("editing a reserved wish just says it is saved", saved.status === 200 && saved.text.includes("Wish saved."), `${saved.status}`);
+  const afterEdit = (await owner.get(temp)).text;
+  check("the edit form is filled with the saved values", /data-saved="80\.00"/.test(afterEdit) && /<textarea[^>]*>8x42<\/textarea>/.test(afterEdit));
+  check("a member sees the new note and price", ((html) => html.includes("8x42") && html.includes("80.00"))((await rex.get(temp)).text));
+  check("and is told about the change", (await rex.get("/activity/")).text.includes("Binoculars was changed (name, price or link)"));
+  check("a bad link is refused", (await edit({ url: "ftp://shop.example" })).text.includes("starting with https://"));
+  const relisted = await owner.act(temp, { cmd: "editList", title: "Temporary list", description: "for a while" }, 'value="editList"');
+  check("the list can be renamed", relisted.text.includes("List saved.") && (await rex.get(temp)).text.includes("Temporary list"));
+
+  const tempPage = (await owner.get(temp)).text;
+  check("owner: deleteList asks first", confirmed(tempPage, "deleteList"));
+  const telescope = tempPage.match(/Telescope[\s\S]*?name="itemId"[^>]*value="([0-9a-f-]{36})"/)?.[1];
+  await owner.act(temp, { cmd: "removeItem", itemId: telescope });
+  check("a member is told that the reserved wish was removed", (await rex.get("/activity/")).text.includes("Telescope was removed from the list"));
+  const gone = await owner.act(temp, { cmd: "deleteList" });
+  check("deleting a list goes home", gone.status === 302 && gone.location === "/", `${gone.status} ${gone.location}`);
+  check("the list is gone for everyone", (await rex.get(temp)).status === 404 && (await owner.get(temp)).status === 404);
+  check("a member finds it in the feed", (await rex.get("/activity/")).text.includes("together with your gift for Binoculars (your share: 100 %)"));
+  await sleep(500);
+  check("and in the mail", new RegExp(`to=${rexEmail} subject=Mochi: deleted “Temporary list”`).test(readFileSync(logPath, "utf8")));
+  check("the owner's feed says nothing of it", !/Telescope|Binoculars/.test((await owner.get("/activity/")).text));
+
+  console.log("## invitations by e-mail");
+  const party = new URL((await owner.act("/", { title: "Party" })).location, BASE).pathname;
+  const ivyEmail = `ivy-${Date.now()}@example.test`;
+  const invited = await owner.act(party, { cmd: "invite", email: ivyEmail }, 'value="invite"');
+  check("inviting says it was sent", invited.status === 200 && invited.text.includes("Invitation sent."), `${invited.status}`);
+  check("the pending invitation is listed", (await owner.get(party)).text.includes(ivyEmail));
+  await sleep(300);
+  const inviteMail = readFileSync(logPath, "utf8").split("[mail:dev]").find((m) => m.includes(`to=${ivyEmail} `)) ?? "";
+  const invitePath = inviteMail.match(/http:\/\/localhost:3996(\/join\/[A-Za-z0-9_-]+\/)/)?.[1];
+  check("the mail names the list and links to it", inviteMail.includes("shared a wishlist with you: Party") && !!invitePath);
+  const anonInvite = await new Client().get(invitePath);
+  check("the invitation page asks for that address", anonInvite.status === 200 && anonInvite.text.includes("sent to one e-mail address"));
+  const wrong = await rex.act(invitePath, {}, "Join this list");
+  check("another account cannot accept it", wrong.text.includes("This account cannot accept the invitation"), `${wrong.status}`);
+  const ivy = new Client();
+  await signIn(ivy, ivyEmail);
+  const ivyJoined = await ivy.act(invitePath, {}, "Join this list");
+  check("the invited address joins", ivyJoined.status === 302 && ivyJoined.location === party, `${ivyJoined.status} ${ivyJoined.location}`);
+  const reopened = await ivy.get(invitePath);
+  check("the link then leads straight to the list", reopened.status === 302 && reopened.location === party, `${reopened.status} ${reopened.location}`);
+  check("the used link offers others a sign-in", (await new Client().get(invitePath)).text.includes("Already joined? Sign in"));
+  check("the invitation is no longer pending", !(await owner.get(party)).text.includes("Withdraw the invitation"));
+
+  const sideDoor = await owner.act(party, { cmd: "join", token: "x".repeat(43) }, 'value="invite"');
+  check("a token cannot be tried through the list page", sideDoor.text.includes("Unknown action."), `${sideDoor.status}`);
+
+  console.log("## export and account deletion");
+  const data = await rex.get("/account/export/");
+  check("the export is a JSON of my data", data.status === 200 && JSON.parse(data.text).profile.email === rexEmail && data.headers.get("content-disposition")?.includes("attachment"), `${data.status}`);
+  check("the export needs sign-in", (await new Client().get("/account/export/")).status === 302);
+  const accountPage = (await rex.get("/account/")).text;
+  check("deleteAccount asks first", confirmed(accountPage, "deleteAccount"));
+  const erased = await rex.act("/account/", { cmd: "deleteAccount" }, 'value="deleteAccount"');
+  check("deleting the account goes home and signs out", erased.status === 302 && erased.location === "/" && ![...rex.jar.keys()].some((k) => k.includes("session_token")), `${erased.status} ${erased.location} ${[...rex.jar.keys()]}`);
+  check("and shows the public home page", (await rex.get("/")).text.includes("Get started"));
+  const again2 = new Client();
+  await signIn(again2, rexEmail);
+  check("the address can register anew, with nothing left", (await again2.get("/")).text.includes("Create your first list"));
 
   console.log("## outsider, sign-out");
   const outsider = new Client();
@@ -295,6 +438,15 @@ try {
     statuses.push(r.status);
   }
   check("a made-up x-forwarded-for does not escape the limit", statuses.includes(429), JSON.stringify(statuses));
+
+  console.log("## share link lookups");
+  const prober = new Client();
+  const probes = [];
+  for (let i = 0; i < 31; i++) probes.push((await prober.get("/join/not-a-token/")).status);
+  check("30 lookups a minute are answered, the next one is not", probes.slice(0, 30).every((s) => s === 404) && probes[30] === 429, probes.join());
+  const refused = await prober.get(joinPath);
+  check("a good link is refused too, with a time to wait", refused.status === 429 && refused.headers.get("retry-after") === "60" && !refused.text.includes("Mountain bike"), `${refused.status}`);
+  check("another visitor is not affected", (await new Client().get(joinPath)).status === 200);
 
   console.log("## server log");
   await sleep(300);

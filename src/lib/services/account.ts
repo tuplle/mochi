@@ -1,0 +1,126 @@
+/** The signed-in user's own account. Like wishlist.ts, everything runs through `withUserContext`. */
+import { sql } from "drizzle-orm";
+import type { Pool } from "pg";
+import type { Db } from "../db/client";
+import { withUserContext } from "../db/context";
+import { UserError, listMyLists, ownerListView, rows } from "./wishlist";
+
+/** White space collapsed, 1–60 code points, nothing invisible or able to reorder the text around it. */
+export function cleanDisplayName(value: unknown): string {
+  const name = (typeof value === "string" ? value : "").replace(/\s+/g, " ").trim();
+  // at least one letter, digit, punctuation mark or symbol that can be seen: some "letters"
+  // (Hangul fillers) and the blank Braille pattern show as nothing
+  const visible = name.replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, "");
+  if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(visible)) throw new UserError("Enter your name.");
+  if ([...name].length > 60) throw new UserError("The name can have at most 60 characters.");
+  if (/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(name))
+    throw new UserError("The name contains characters that are not allowed.");
+  return name;
+}
+
+export async function updateDisplayName(db: Db, userId: string, value: unknown): Promise<string> {
+  const name = cleanDisplayName(value);
+  await withUserContext(db, userId, (tx) =>
+    tx.execute(sql`update users set display_name = ${name}, updated_at = now() where id = ${userId}`),
+  );
+  return name;
+}
+
+/** See `erase_my_account()`: the row stays as "Deleted user", everything identifying goes. */
+export async function eraseAccount(db: Db, userId: string): Promise<void> {
+  await withUserContext(db, userId, (tx) => tx.execute(sql`select erase_my_account()`));
+}
+
+/**
+ * Everything kept about one person, for the download on the account page.
+ * Sessions and sign-in providers are only visible to the auth role. Own lists
+ * go through the owner queries, so nothing about gifts on them can appear.
+ */
+export async function exportAccount(db: Db, authPool: Pool, userId: string) {
+  const profile = (
+    await authPool.query("select email, display_name as name, image, invites_at, created_at from users where id = $1", [userId])
+  ).rows[0];
+  if (!profile) throw new UserError("That account does not exist.");
+  const sessions = (
+    await authPool.query(
+      "select created_at, expires_at, ip_address, user_agent from sessions where user_id = $1 order by created_at",
+      [userId],
+    )
+  ).rows;
+  const signInProviders = (
+    await authPool.query(
+      "select provider_id, account_id, created_at from accounts where user_id = $1 order by created_at",
+      [userId],
+    )
+  ).rows;
+
+  const mine = await listMyLists(db, userId);
+  // the owner view leaves these out for received wishes
+  const receivedDetails = await withUserContext(db, userId, async (tx) =>
+    rows<{ id: string; description: string | null; url: string | null; price: string | null }>(
+      await tx.execute(sql`
+        select id, description, url, price::text as price from list_items
+        where is_cleared and list_id = any(array(select id from lists where owner_id = current_app_user_id()))`),
+    ),
+  );
+  const details = new Map(receivedDetails.map(({ id, ...rest }) => [id, rest]));
+  const lists = [];
+  for (const list of mine.filter((l) => l.isOwner)) {
+    const view = await ownerListView(db, userId, list.id);
+    if (!view) continue;
+    lists.push({
+      title: list.title,
+      description: list.description,
+      wishes: view.items.map(({ name, description, url, price }) => ({ name, description, url, price })),
+      received: view.received.map(({ id, name, clearedAt, contributors }) => ({
+        name,
+        ...details.get(id),
+        receivedAt: clearedAt,
+        contributors,
+      })),
+      invitations: view.invitations.map(({ email }) => email),
+    });
+  }
+
+  const own = await withUserContext(db, userId, async (tx) => ({
+    // left joins: of a finished gift on a list you left, only your share is still readable
+    gifts: rows(
+      await tx.execute(sql`
+        select l.title as list, i.name as wish, r.status, p.organizer_id = current_app_user_id() as organizer,
+               c.share_percentage::float as "sharePercent"
+        from gift_contributions c
+        left join gift_pools p on p.id = c.pool_id
+        left join reservations r on r.id = p.reservation_id
+        left join list_items i on i.id = r.item_id
+        left join lists l on l.id = i.list_id
+        where c.contributor_id = current_app_user_id()
+        order by c.joined_at, c.id`),
+    ),
+    joinRequests: rows(
+      await tx.execute(sql`
+        select l.title as list, i.name as wish, j.status, j.created_at as at, j.decided_at as "decidedAt"
+        from join_requests j
+        left join gift_pools p on p.id = j.pool_id
+        left join reservations r on r.id = p.reservation_id
+        left join list_items i on i.id = r.item_id
+        left join lists l on l.id = i.list_id
+        where j.user_id = current_app_user_id()
+        order by j.created_at, j.id`),
+    ),
+    notices: rows(
+      await tx.execute(sql`
+        select kind, list_title as list, item_name as wish, share::float as "sharePercent", created_at as at
+        from notices where user_id = current_app_user_id() order by created_at, id`),
+    ),
+  }));
+
+  return {
+    exportedAt: new Date().toISOString(),
+    profile,
+    signInProviders,
+    sessions,
+    lists,
+    sharedWithMe: mine.filter((l) => !l.isOwner).map(({ title }) => ({ title })),
+    ...own,
+  };
+}
