@@ -20,6 +20,28 @@ export const onRequest: RequestHandler = (ev) => {
   throw ev.error(429, "Too many requests. Wait a minute and try again.");
 };
 
+/** Holds the token of the list a signed-out visitor asked to join. */
+const INTENT = "mochi_join";
+const INTENT_PATH = "/join/";
+
+/**
+ * The visitor clicked "Sign in to join" and is back, signed in: finish the join.
+ * Only the cookie that click set counts: opening a link alone must never join anybody.
+ */
+export const onGet: RequestHandler = async (ev) => {
+  const userId = currentUserId(ev);
+  if (!userId || ev.cookie.get(INTENT)?.value !== ev.params.token) return;
+  ev.cookie.delete(INTENT, { path: INTENT_PATH });
+  let listId: string;
+  try {
+    listId = await acceptShare(getDb(ev.env), userId, ev.params.token);
+  } catch (e) {
+    if (e instanceof UserError) return; // the page shows, and its button says why
+    throw e;
+  }
+  throw ev.redirect(302, `/lists/${listId}/`);
+};
+
 /**
  * The share link is the onboarding funnel: the list can be looked at without an
  * account. Reservation status is never part of this page (the owner holds their
@@ -51,9 +73,21 @@ export const useJoin = routeAction$(async (_, ev) => {
   throw ev.redirect(302, `/lists/${listId}/`);
 });
 
+export const useSignInToJoin = routeAction$((_, ev) => {
+  ev.cookie.set(INTENT, ev.params.token, {
+    path: INTENT_PATH,
+    httpOnly: true,
+    sameSite: "lax",
+    secure: ev.url.protocol === "https:",
+    maxAge: [30, "minutes"],
+  });
+  throw ev.redirect(302, loginUrl(`/join/${ev.params.token}/`));
+});
+
 export default component$(() => {
   const invite = useInvite();
   const join = useJoin();
+  const signInToJoin = useSignInToJoin();
   const { list, signedIn, token } = invite.value;
 
   if (!list) {
@@ -112,9 +146,9 @@ export default component$(() => {
               <button class="btn btn-primary">Join this list</button>
             </Form>
           ) : (
-            <Link href={loginUrl(`/join/${token}/`)} class="btn btn-primary w-fit">
-              Sign in to join
-            </Link>
+            <Form action={signInToJoin}>
+              <button class="btn btn-primary">Sign in to join</button>
+            </Form>
           )}
           {join.value && !join.value.ok && (
             <div role="alert" class="alert alert-error">

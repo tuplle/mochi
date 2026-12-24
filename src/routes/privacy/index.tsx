@@ -92,8 +92,9 @@ export default component$(() => {
 
         <h2 class="pt-2 text-lg font-semibold">Cookies</h2>
         <p>
-          Only what the site needs: one keeps you signed in, short-lived ones carry a sign-in with Google or GitHub, and
-          one remembers for a year that you answered the question about your name. There are no tracking cookies.
+          Only what the site needs: one keeps you signed in, short-lived ones carry a sign-in with Google or GitHub, one
+          remembers for 30 minutes which list you asked to join, and one remembers for a year that you answered the
+          question about your name. There are no tracking cookies.
         </p>
 
         <h2 class="pt-2 text-lg font-semibold">How long</h2>

@@ -53,6 +53,11 @@ Both read their configuration from the environment (see `.env.example`). The app
 database roles must exist before the first migration (`docker/postgres/init/01-roles.sh`). Behind a proxy set `ORIGIN`
 and `CLIENT_IP_HEADER`.
 
+## Operating
+
+There is no admin interface. Erasing an account on request, signing people out and dealing with abuse are described in
+[docs/operations.md](docs/operations.md).
+
 ## Contributing
 
 Bug reports and ideas are welcome as issues. Please open an issue before sending a pull request.

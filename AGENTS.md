@@ -88,7 +88,7 @@ Accepted limit: link sharing cannot stop an owner from opening their own link wi
 
 The hard problem is **cold start** (the app has no value until a list is shared), not login UX.
 
-1. **The shared link is the onboarding funnel.** A recipient can view the list (guest view) with **no login**. Auth is triggered contextually only when they try to act (e.g. reserve), and afterwards they return to the list with the action resumed. Validate the return-to URL against an allowlist of own domains (open-redirect risk).
+1. **The shared link is the onboarding funnel.** A recipient can view the list (guest view) with **no login**. Auth is triggered contextually only when they try to act (e.g. reserve), and afterwards they return to the list with the action resumed. Validate the return-to URL against an allowlist of own domains (open-redirect risk). The only action a signed-out visitor has is joining: "Sign in to join" is a POST that keeps the token in the `mochi_join` cookie for 30 minutes, and `onGet` of `/join/<token>/` then joins and redirects to the list. A link alone never joins anybody (it would show their name to whoever sent it). In another browser the Join button is left to click.
 2. **Owner first-run:** no tutorial modals. The empty state teaches (one clear "Add your first item" CTA); after 1-2 items, surface **Share** prominently.
 3. **Minimal signup:** use only what OAuth provides (email, display name). No profile-completion step.
 4. First-run feed state handled as in 2.5.
@@ -122,7 +122,7 @@ Priority order for this app:
    - If any push channel is ever added, filter per subscriber.
 2. **Side channels:** ordering, timestamps, counts, error messages (see 2.3 rule 8).
 3. **Invite tokens:** long random tokens, revocable, rate-limited lookups, one `list_shares` row per link.
-4. **Auth:** Better Auth does state/PKCE, the Origin check and the `callbackURL` allowlist; `advanced.disableOriginCheck: false` is set explicitly because Better Auth silently skips both checks when `NODE_ENV=test`. Only verified e-mails create users; provider tokens are discarded; minimal scopes. Better Auth's `/update-user` is disabled and a magic-link request may not carry a `name`: names are set only through `initialDisplayName` (new account) and `updateDisplayName`. Check every newly enabled Better Auth endpoint for what it lets a user write. **Anonymous-facing flows must go through `callAuth` (`src/lib/auth.ts`), never `auth.api.*`**: direct API calls skip the rate limiter (12 requests sent 12 e-mails in a test).
+4. **Auth:** Better Auth does state/PKCE, the Origin check and the `callbackURL` allowlist; `advanced.disableOriginCheck: false` is set explicitly because Better Auth silently skips both checks when `NODE_ENV=test`. Only verified e-mails create users; provider tokens are discarded; magic-link tokens are stored hashed; minimal scopes. Better Auth's `/update-user` is disabled and a magic-link request may not carry a `name`: names are set only through `initialDisplayName` (new account) and `updateDisplayName`. Check every newly enabled Better Auth endpoint for what it lets a user write. **Anonymous-facing flows must go through `callAuth` (`src/lib/auth.ts`), never `auth.api.*`**: direct API calls skip the rate limiter (12 requests sent 12 e-mails in a test).
 5. **Money:** contributors see contribution details only for pools they belong to. **No real payment processing for gifts in v1**; contributions are bookkeeping ("marked as contributed"), which avoids PCI scope.
 6. **Web hygiene:** parameterized queries (Drizzle), CSRF protection, rate limiting on auth and reservation endpoints, HTTPS, secure cookie flags, dependency scanning (the Qwik ecosystem is young).
 7. **Logs and client address:** URLs carry share and sign-in tokens, so log them only through `safeUrl`. Errors from `withUserContext` carry the query text, code and message but no values: keep it that way. E-mails are printed to the log only with `NODE_ENV=development` (`pnpm dev`); anywhere else missing Mailtrap settings are an error. The limiter trusts `x-forwarded-for`, so anything handed to `auth.handler` goes through `withClientIp` or `callAuth`. Behind a proxy set `ORIGIN` and `CLIENT_IP_HEADER` (see `.env.example`).
@@ -212,6 +212,7 @@ An erased account must get nothing new: whatever writes about old data (finished
 | `docker-compose.yml`, `docker/postgres/init/` | Local PostgreSQL 18 and role bootstrap. |
 | `Dockerfile`, `.dockerignore` | App image and the `migrate` target. `.dockerignore` is an allow list: add new build inputs there. |
 | `.github/` | CI (lint, types, all tests, images, audit; actions pinned to commit SHAs) and Dependabot. |
+| `docs/operations.md` | SQL for the operator (erasure on request, lost e-mail, sign-out, abuse). Change it with the tables and functions it names. |
 | `src/lib/db/` | `createDb`, `withUserContext`. |
 | `src/lib/auth.ts`, `auth.server.ts`, `mail.ts`, `session.ts`, `send-web-response.ts` | Better Auth config/factory, process-wide instance, Mailtrap sender (official `mailtrap` SDK; optional `MAILTRAP_SANDBOX_ID`), session helpers, Qwik cookie-safe response writer. |
 | `src/lib/set-cookie.ts` | Parses Better Auth `Set-Cookie` into Qwik's cookie jar (see Known issues: the Node adapter keeps only one raw `Set-Cookie`). |
@@ -229,7 +230,7 @@ An erased account must get nothing new: whatever writes about old data (finished
 | `tests/e2e/smoke.mjs` | HTTP end-to-end test against the built server (`pnpm build && pnpm test.e2e`): sign-in, forms, owner blindness over HTTP, cookies, rate limit. |
 | `src/lib/*.spec.ts` | Unit tests (`pnpm test.unit`). |
 
-Looking at the UI from an agent: if the browser panel is not drawn, drive `firefox --headless --remote-debugging-port` over WebDriver BiDi (Node's `WebSocket`, no new package); activate the tab before a screenshot, and start the built server with `CLIENT_IP_HEADER` so test sign-ins do not share one rate limit.
+Looking at the UI from an agent: if the browser panel is not drawn, drive headless Chromium (not Firefox) with `--headless=new --remote-debugging-port` over the DevTools protocol (Node's `WebSocket`, no new package). Close it with the protocol's `Browser.close`, never by process name (somebody's own browser may be running). Start the built server with `CLIENT_IP_HEADER` so test sign-ins do not share one rate limit.
 
 `drizzle-orm` and `drizzle-kit` are pinned to exact versions on purpose: a range like `^1.0.0-rc.6` also matches hash builds such as `1.0.0-rc.5-ab785fc` (semver sorts them higher), so pnpm silently keeps the old build.
 

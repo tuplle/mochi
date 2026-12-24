@@ -4,9 +4,9 @@
  * Covers the magic-link flow end to end (no HTTP server: `auth.handler` takes a
  * Web Request), the bridge from `session.user.id` to RLS (`withUserContext`)
  * and the guard rails (verified e-mail only, no provider tokens, no unsafe linking).
- * Social sign-in runs against a stand-in for GitHub (`fetch` is stubbed).
+ * Social sign-in runs against stand-ins for GitHub and Google (`fetch` is stubbed).
  */
-import { randomUUID } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { callAuth, createAuth, displayNameFromEmail, initialDisplayName, stripProviderTokens, validateVerifiedEmail, withClientIp } from "../../src/lib/auth";
@@ -57,6 +57,29 @@ async function signInWith(link: string, ip?: string): Promise<{ cookie: string; 
   const response = await auth.handler(new Request(link, { headers: { origin: BASE, ...(ip ? { "x-forwarded-for": ip } : {}) } }));
   const cookies = response.headers.getSetCookie().map((c) => c.split(";")[0]);
   return { cookie: cookies.join("; "), response };
+}
+
+/** Starts a social sign-in and comes back from the provider with a code, as a browser would. */
+async function signInWithProvider(target: typeof auth, provider: "github" | "google", ip?: string): Promise<Response> {
+  const headers = { "content-type": "application/json", origin: BASE, ...(ip ? { "x-forwarded-for": ip } : {}) };
+  const start = await target.handler(
+    new Request(BASE + "/api/auth/sign-in/social", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ provider, callbackURL: "/", errorCallbackURL: "/login/" }),
+    }),
+  );
+  const { url } = (await start.json()) as { url: string };
+  const state = new URL(url).searchParams.get("state")!;
+  const cookie = start.headers
+    .getSetCookie()
+    .map((c) => c.split(";")[0])
+    .join("; ");
+  const back = await target.handler(
+    new Request(`${BASE}/api/auth/callback/${provider}?code=x&state=${state}`, { headers: { cookie } }),
+  );
+  expect(back.status).toBe(302);
+  return back;
 }
 
 beforeAll(async () => {
@@ -329,6 +352,85 @@ describe("the display name cannot get around the rules", () => {
   });
 });
 
+describe("Google sign-in", () => {
+  const google = createAuth({
+    databaseUrl: urls.auth,
+    baseURL: BASE,
+    secret: "test-secret-" + randomUUID(),
+    sendMail: async () => {},
+    google: { clientId: "test-id", clientSecret: "test-secret" },
+  });
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  /** Who "Google" says is signing in. */
+  let profile: { sub: string; email: string; email_verified: boolean; name: string };
+
+  const idToken = () => {
+    const part = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    const now = Math.floor(Date.now() / 1000);
+    const body = `${part({ alg: "RS256", kid: "k1" })}.${part({ iss: "https://accounts.google.com", aud: "test-id", iat: now, exp: now + 600, ...profile })}`;
+    return `${body}.${sign("RSA-SHA256", Buffer.from(body), privateKey).toString("base64url")}`;
+  };
+
+  beforeAll(() => {
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith("https://oauth2.googleapis.com/token"))
+        return Response.json({ access_token: "secret-access", refresh_token: "secret-refresh", id_token: idToken(), token_type: "Bearer" });
+      if (url === "https://www.googleapis.com/oauth2/v3/certs")
+        return Response.json({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "RS256" }] });
+      throw new Error(`unexpected request: ${url}`);
+    });
+  });
+
+  afterAll(async () => {
+    vi.unstubAllGlobals();
+    await google.pool.end();
+  });
+
+  const account = (email: string) =>
+    rows(
+      `select u.email_verified, u.display_name, a.provider_id, a.access_token, a.refresh_token, a.id_token
+       from users u left join accounts a on a.user_id = u.id where u.email = $1`,
+      [email],
+    );
+  const linked = { provider_id: "google", access_token: null, refresh_token: null, id_token: null };
+
+  it("creates a verified user under the name Google gives, and stores no token", async () => {
+    profile = { sub: "g-1", email: `goo-${randomUUID().slice(0, 8)}@example.test`, email_verified: true, name: "Goo Gle" };
+    const back = await signInWithProvider(google.auth, "google", "192.0.2.91");
+    expect(back.headers.get("location")).not.toContain("error");
+    expect(await account(profile.email)).toEqual([{ email_verified: true, display_name: "Goo Gle", ...linked }]);
+  });
+
+  it("refuses an address Google has not verified", async () => {
+    profile = { sub: "g-2", email: `unv-${randomUUID().slice(0, 8)}@example.test`, email_verified: false, name: "Un Verified" };
+    const back = await signInWithProvider(google.auth, "google", "192.0.2.92");
+    expect(back.headers.get("location")).toContain("error");
+    expect(await account(profile.email)).toEqual([]);
+  });
+
+  it("links to the account made by magic link with the same address", async () => {
+    const email = `both-${randomUUID().slice(0, 8)}@example.test`;
+    await signInWith(await requestMagicLink(email, "192.0.2.93"), "192.0.2.93");
+    profile = { sub: "g-3", email, email_verified: true, name: "Other Name" };
+    await signInWithProvider(google.auth, "google", "192.0.2.93");
+    // one user, and the name they already had
+    expect(await account(email)).toEqual([{ email_verified: true, display_name: displayNameFromEmail(email), ...linked }]);
+  });
+});
+
+describe("magic link tokens", () => {
+  it("are not readable in the database, and the link still works once", async () => {
+    const email = `hash-${randomUUID().slice(0, 8)}@example.test`;
+    const link = await requestMagicLink(email, "192.0.2.90");
+    const token = new URL(link).searchParams.get("token")!;
+    expect(await rows("select 1 from verifications where strpos(identifier || value, $1) > 0", [token])).toEqual([]);
+
+    expect((await signInWith(link, "192.0.2.90")).cookie).toMatch(/session_token=/);
+    expect((await signInWith(link, "192.0.2.90")).cookie).not.toMatch(/session_token=/);
+  });
+});
+
 describe("sessions", () => {
   // a browser drops an expired cookie, so Better Auth never comes across the row again
   it("expired ones are deleted when somebody signs in", async () => {
@@ -371,25 +473,8 @@ describe("social sign-in", () => {
     await github.pool.end();
   });
 
-  /** Starts the flow and comes back from "GitHub" with a code, as a browser would. */
   async function signInWithGitHub() {
-    const start = await github.auth.handler(
-      new Request(BASE + "/api/auth/sign-in/social", {
-        method: "POST",
-        headers: { "content-type": "application/json", origin: BASE },
-        body: JSON.stringify({ provider: "github", callbackURL: "/" }),
-      }),
-    );
-    const { url } = (await start.json()) as { url: string };
-    const state = new URL(url).searchParams.get("state")!;
-    const cookie = start.headers
-      .getSetCookie()
-      .map((c) => c.split(";")[0])
-      .join("; ");
-    const back = await github.auth.handler(
-      new Request(`${BASE}/api/auth/callback/github?code=x&state=${state}`, { headers: { cookie } }),
-    );
-    expect(back.status).toBe(302);
+    const back = await signInWithProvider(github.auth, "github");
     expect(back.headers.get("location")).not.toContain("error");
   }
 

@@ -1,12 +1,11 @@
 // ============================================================================
 // Mochi — Drizzle schema (source of truth for the tables)
 // ============================================================================
-// Relations live in ./relations.ts (Drizzle v1 `defineRelations`).
 // Drizzle does NOT generate Row-Level Security, the current_app_user_id()
 // helper or SECURITY DEFINER functions: those are hand-written custom
 // migrations (`drizzle-kit generate --custom`) in ./migrations.
 // Cross-row business rules (e.g. sum of share_percentage per pool <= 100)
-// are enforced in application transactions.
+// are enforced by the database too, with triggers in those migrations.
 // ============================================================================
 
 import {

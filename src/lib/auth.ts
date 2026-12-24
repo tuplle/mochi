@@ -136,6 +136,8 @@ export function createAuth(config: AuthConfig) {
     plugins: [
       magicLink({
         expiresIn: 60 * 10,
+        // whoever can read the database must not be able to sign in with a pending link
+        storeToken: "hashed",
         sendMagicLink: async ({ email, url }) => {
           // silently: the answer must not differ. The order matters, a capped address costs the app nothing.
           if (!allowAddress(email.toLowerCase()) || !allowSignInMail("app")) {

@@ -707,6 +707,69 @@ try {
     `${sideDoor.status}`,
   );
 
+  console.log("## joining resumes after sign-in");
+  const picnic = new URL((await owner.act("/", { title: "Picnic" })).location, BASE).pathname;
+  await owner.act(picnic, { cmd: "createLink" });
+  const picnicJoin =
+    new URL((await owner.get(picnic)).text.match(/http:\/\/localhost:3996\/join\/[A-Za-z0-9_-]+/)[0]).pathname + "/";
+  const stillOutside = async (client) =>
+    (await client.get(picnicJoin)).text.includes("Join this list") && (await client.get(picnic)).status === 404;
+
+  const jan = new Client();
+  const wanted = await jan.act(picnicJoin, {}, "Sign in to join");
+  check(
+    "'Sign in to join' leads to the login page, which returns to the link",
+    wanted.status === 302 && wanted.location === `/login/?redirectTo=${encodeURIComponent(picnicJoin)}`,
+    `${wanted.status} ${wanted.location}`,
+  );
+  check(
+    "the wish to join is kept in a short-lived cookie for the invitation pages only",
+    jan.lastSetCookies.some(
+      (c) =>
+        c.startsWith("mochi_join=") &&
+        [/path=\/join\/(;|$)/i, /httponly/i, /samesite=lax/i, /max-age=1800/i].every((flag) => flag.test(c)),
+    ),
+    jan.lastSetCookies.join(" | "),
+  );
+  await signIn(jan, `jan-${Date.now()}@example.test`);
+  const resumed = await jan.get(picnicJoin);
+  check(
+    "after sign-in the link joins and leads to the list",
+    resumed.status === 302 && resumed.location === picnic,
+    `${resumed.status} ${resumed.location}`,
+  );
+  await jan.act(picnic, { cmd: "leaveList", listId: picnic.split("/")[2] }, 'value="leaveList"');
+  check("the cookie works once: after leaving, the link does not join again", await stillOutside(jan));
+
+  const kim = new Client();
+  await signIn(kim, `kim-${Date.now()}@example.test`);
+  check("opening a link while signed in joins nothing", await stillOutside(kim));
+
+  const lee = new Client();
+  await lee.act(joinPath, {}, "Sign in to join");
+  await signIn(lee, `lee-${Date.now()}@example.test`);
+  check("the wish to join one list does not join another", await stillOutside(lee));
+
+  const mallory = new Client();
+  const intentForm = (await mallory.get(picnicJoin)).text.split("<form").find((f) => f.includes("Sign in to join"));
+  const forged = await mallory.req(`${picnicJoin}?qaction=${intentForm?.match(/qaction=([A-Za-z0-9_-]+)/)?.[1]}`, {
+    form: {},
+    headers: { origin: "https://evil.example" },
+  });
+  check(
+    "another site cannot plant the cookie",
+    !!intentForm && forged.status === 403 && !mallory.jar.has("mochi_join"),
+    String(forged.status),
+  );
+
+  owner.jar.set("mochi_join", picnicJoin.split("/")[2]);
+  const ownLink = await owner.get(picnicJoin);
+  check(
+    "the owner is not joined to their own list, and the cookie is dropped",
+    ownLink.status === 200 && ownLink.text.includes("Join this list") && !owner.jar.has("mochi_join"),
+    `${ownLink.status} ${ownLink.location}`,
+  );
+
   console.log("## export and account deletion");
   const data = await rex.get("/account/export/");
   check(
