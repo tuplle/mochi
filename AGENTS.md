@@ -107,6 +107,7 @@ The hard problem is **cold start** (the app has no value until a list is shared)
 | Auth | **Better Auth** (Google, GitHub, e-mail magic link via Mailtrap) | Sessions in the DB. No Qwik integration exists, so `src/routes/api/auth/[...all]` and `plugin@auth.ts` are a thin hand-written wrapper. Same verified e-mail from another provider links to the existing user. |
 | Deployment | **Containers**: self-managed Kubernetes or GKE/Cloud Run, managed Postgres with normal pooled connections | Edge rejected: no persistent TCP connections, pooling complications, no benefit for a hobby app. |
 | UI | **Tailwind CSS 4 + daisyUI 5** (class-based components, no framework runtime) | The user is not comfortable with CSS. Flowbite Qwik was dropped: it targets Qwik v1 (`@builder.io/qwik`) and does not work with Qwik v2. The daisyUI skill lives in `.agents/skills/daisyui/` and must be used when writing markup. |
+| JavaScript | **Required** in the browser | The app does not support or test use without JavaScript. |
 | Architecture | **One API/backend layer** with query-layer scoping **plus** Postgres RLS | Not separate services. |
 
 ---
