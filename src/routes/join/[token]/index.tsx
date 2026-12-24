@@ -83,7 +83,7 @@ export default component$(() => {
         <h1 class="text-2xl font-bold">{list.title}</h1>
         <p class="opacity-70">{list.ownerName}'s wishlist</p>
         <EventDate date={list.eventDate} />
-        {list.description && <p class="whitespace-pre-line break-words text-sm opacity-70">{list.description}</p>}
+        {list.description && <p class="text-sm break-words whitespace-pre-line opacity-70">{list.description}</p>}
       </div>
 
       {list.items.length === 0 ? (
@@ -135,6 +135,10 @@ export const head: DocumentHead = ({ url }) => ({
   title: "Shared wishlist · Mochi",
   meta: [
     { name: "robots", content: "noindex" },
-    ...socialMeta(url.origin, "A wishlist was shared with you", "See the wishes, then reserve a gift or split one with the others."),
+    ...socialMeta(
+      url.origin,
+      "A wishlist was shared with you",
+      "See the wishes, then reserve a gift or split one with the others.",
+    ),
   ],
 });

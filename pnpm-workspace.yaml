@@ -1,4 +1,7 @@
 allowBuilds:
-  '@parcel/watcher': true
+  "@parcel/watcher": true
   esbuild: true
   sharp: true
+
+# Refuse a version whose publishing trust evidence is weaker than that of earlier versions
+trustPolicy: no-downgrade

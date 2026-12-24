@@ -2,6 +2,7 @@ import fastifyStatic from "@fastify/static";
 import { createQwikRouter } from "@qwik.dev/router/middleware/node";
 import type { FastifyPluginAsync } from "fastify";
 import fastifyPlugin from "fastify-plugin";
+import { join } from "node:path";
 
 import render from "../entry.ssr";
 import { clientIp } from "../lib/client-ip";
@@ -17,10 +18,7 @@ const { router } = createQwikRouter({
   getClientConn: (req) => ({ ip: clientIp(req.headers, req.socket.remoteAddress, process.env.CLIENT_IP_HEADER) }),
 });
 
-const qwikPlugin: FastifyPluginAsync<FastifyQwikOptions> = async (
-  fastify,
-  options,
-) => {
+const qwikPlugin: FastifyPluginAsync<FastifyQwikOptions> = async (fastify, options) => {
   const { buildDir, distDir, assetsDir } = options;
 
   fastify.register(fastifyStatic, {
@@ -36,6 +34,13 @@ const qwikPlugin: FastifyPluginAsync<FastifyQwikOptions> = async (
     prefix: "/assets",
     immutable: true,
     maxAge: "1y",
+  });
+
+  // dot directories are ignored in `distDir` (keeps any stray dotfile private), so this one is served by itself
+  fastify.register(fastifyStatic, {
+    root: join(distDir, ".well-known"),
+    prefix: "/.well-known",
+    decorateReply: false,
   });
 
   fastify.register(fastifyStatic, {

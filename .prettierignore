@@ -34,3 +34,8 @@ pnpm-lock.yaml
 package-lock.json
 yarn.lock
 server
+
+# Third-party skill, generated migration snapshots, and the agent brief (padded tables cost context)
+.agents
+drizzle/migrations
+AGENTS.md

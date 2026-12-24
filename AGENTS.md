@@ -1,12 +1,12 @@
-# Mochi — Agent Onboarding Brief
+# Mochi — Project brief
 
-Read this first. It captures the product, every decision made so far, standing instructions, the artifacts already produced, and the known problems still to fix. Treat "Technology decisions" and "Product rules" as settled unless the user reopens them. Treat "Open questions" and "Known issues" as work that still needs a human decision or a fix.
+Read this first. It captures the product, every decision made so far, standing instructions, the artifacts already produced, and the known problems still to fix. Treat "Technology decisions" and "Product rules" as settled unless the maintainer reopens them. Treat "Open questions" and "Known issues" as work that still needs a human decision or a fix.
 
 ---
 
 ## 1. What this is
 
-Mochi is a solo hobby web app for sharing wishlists. It started from a family that coordinates gifts in an Excel sheet.
+Mochi is a web app for sharing wishlists and coordinating gifts without spoiling the surprise.
 
 - A user creates a wishlist and shares it with other people.
 - Other people can **reserve** an item. The **list owner can never see what is reserved**, so the surprise is kept.
@@ -16,18 +16,15 @@ Mochi is a solo hobby web app for sharing wishlists. It started from a family th
 - Each user has an **activity feed** of events from lists shared with them.
 - Web app, usable on many devices.
 
-The user is also using this project to **learn Qwik**.
+### Working conventions
 
-### About the user (how to work with them)
-
-- Senior engineer: React and Angular professionally, Java/JPA, runs Kubernetes clusters at work, has built Postgres + pgpool HA setups, has run MySQL and Oracle in the past. Knows OIDC/OAuth well.
-- Comfortable with SQL and infrastructure. Does **not** need hand-holding on those.
-- **Not comfortable with CSS**, so prefer ready-made styled components over designing UI from scratch.
-- Wants Qwik idioms taught/used (`routeLoader$`, `routeAction$`, `server$`) rather than React habits carried over.
-- Wants the app **simple to use**, with few new concepts for end users.
-- The app is **free**; no paid tier or payments are planned (decided, out of scope).
-- Based in the EU, so GDPR and consumer law apply.
-- Prefers pragmatic solo-project choices over enterprise ceremony. Likes control and doesn't mind operational work.
+- Use ready-made daisyUI components instead of custom CSS.
+- Use Qwik idioms (`routeLoader$`, `routeAction$`, `server$`), not React habits.
+- Keep the app simple for end users: few new concepts.
+- The app is free; a paid tier and payments are out of scope.
+- Prefer pragmatic choices over enterprise ceremony.
+- The service targets the EU: GDPR and consumer law apply.
+- Keep personal information about maintainers out of tracked files.
 
 ---
 
@@ -102,12 +99,12 @@ The hard problem is **cold start** (the app has no value until a list is shared)
 
 | Area | Decision | Notes |
 |---|---|---|
-| Framework | **Qwik v2 + Qwik Router** | Learning target. Use Qwik v2 (next.qwik.dev) preferable to Qwik v1. Use the **Node adapter with Fastify**, not an edge adapter. |
+| Framework | **Qwik v2 + Qwik Router** | Use Qwik v2 (next.qwik.dev) preferable to Qwik v1. Use the **Node adapter with Fastify**, not an edge adapter. |
 | Database | **PostgreSQL** | Relational domain, transactional reservation races, native RLS. MongoDB rejected. |
-| Query layer | **Drizzle ORM + Drizzle Kit** | Closer to SQL than Prisma, light runtime, RLS-friendly. Prisma rejected (user doesn't need Prisma Studio). |
+| Query layer | **Drizzle ORM + Drizzle Kit** | Closer to SQL than Prisma, light runtime, RLS-friendly. Prisma rejected (Prisma Studio is not needed). |
 | Auth | **Better Auth** (Google, GitHub, e-mail magic link via Mailtrap) | Sessions in the DB. No Qwik integration exists, so `src/routes/api/auth/[...all]` and `plugin@auth.ts` are a thin hand-written wrapper. Same verified e-mail from another provider links to the existing user. |
 | Deployment | **Containers**: self-managed Kubernetes or GKE/Cloud Run, managed Postgres with normal pooled connections | Edge rejected: no persistent TCP connections, pooling complications, no benefit for a hobby app. |
-| UI | **Tailwind CSS 4 + daisyUI 5** (class-based components, no framework runtime) | The user is not comfortable with CSS. Flowbite Qwik was dropped: it targets Qwik v1 (`@builder.io/qwik`) and does not work with Qwik v2. The daisyUI skill lives in `.agents/skills/daisyui/` and must be used when writing markup. |
+| UI | **Tailwind CSS 4 + daisyUI 5** (class-based components, no framework runtime) | Flowbite Qwik was dropped: it targets Qwik v1 (`@builder.io/qwik`) and does not work with Qwik v2. The daisyUI skill lives in `.agents/skills/daisyui/` and must be used when writing markup. |
 | JavaScript | **Required** in the browser | The app does not support or test use without JavaScript. |
 | Architecture | **One API/backend layer** with query-layer scoping **plus** Postgres RLS | Not separate services. |
 
@@ -154,7 +151,7 @@ Priority order for this app:
 - `INSERT ... RETURNING` on `gift_contributions` returns the share as inserted (NULL); in an auto pool a trigger fills it afterwards, so re-select.
 - New tables get **no** privileges until a migration grants them; new functions are not executable by PUBLIC (default privileges) until granted.
 - Production: `mochi_app` must not have `TEMP` on the database (the definer functions' `search_path` does not exclude temporary tables); revoke `ALL ... FROM PUBLIC` as `docker/postgres/init/01-roles.sh` does.
-- Do not commit real passwords; `.env` is git-ignored, `.env.example` documents the variables. Secrets (Better Auth, Google/GitHub, Mailtrap) are entered through the secure secret form, never pasted in chat.
+- Do not commit real passwords; `.env` is git-ignored, `.env.example` documents the variables. Secrets (Better Auth, Google/GitHub, Mailtrap) are never pasted into a chat or committed.
 - Local database: `pnpm db:up` / `db:down` / `db:reset` (podman compose; needs `systemctl --user start podman.socket`). Integration tests (wipe and re-migrate `mochi_test`): `pnpm test.integration` (`test.rls`, `test.auth` for one suite; the files must not run in parallel).
 
 ---
@@ -213,6 +210,8 @@ An erased account must get nothing new: whatever writes about old data (finished
 | `src/lib/rate-limit.ts` | Per-address limit of the invitation page. |
 | `src/lib/client-ip.ts`, `safe-url.ts` | Visitor address behind a proxy; request paths that are safe to log. |
 | `docker-compose.yml`, `docker/postgres/init/` | Local PostgreSQL 18 and role bootstrap. |
+| `Dockerfile`, `.dockerignore` | App image and the `migrate` target. `.dockerignore` is an allow list: add new build inputs there. |
+| `.github/` | CI (lint, types, all tests, images, audit; actions pinned to commit SHAs) and Dependabot. |
 | `src/lib/db/` | `createDb`, `withUserContext`. |
 | `src/lib/auth.ts`, `auth.server.ts`, `mail.ts`, `session.ts`, `send-web-response.ts` | Better Auth config/factory, process-wide instance, Mailtrap sender (official `mailtrap` SDK; optional `MAILTRAP_SANDBOX_ID`), session helpers, Qwik cookie-safe response writer. |
 | `src/lib/set-cookie.ts` | Parses Better Auth `Set-Cookie` into Qwik's cookie jar (see Known issues: the Node adapter keeps only one raw `Set-Cookie`). |
@@ -221,6 +220,9 @@ An erased account must get nothing new: whatever writes about old data (finished
 | `src/lib/services/activity.ts` | The feed query: separate branches for own lists (people only) and lists shared with me. |
 | `src/lib/services/wishlist.ts` | Application services. **Owner functions never read reservation/pool tables; guest functions are the only readers.** All go through `withUserContext`. |
 | `src/lib/commands.ts` | Form-command dispatcher (`runCommand`): maps form fields to services and `UserError` to messages. |
+| `src/routes/plugin@headers.ts`, `src/lib/security-headers.ts` | Security headers. In the built app scripts need the per-request nonce (Qwik adds it to its own); no `form-action` (it would block OAuth redirects). Static files get no headers: set them on the proxy. |
+| `src/lib/required-env.ts` | Variables the server refuses to start without; add new mandatory ones here. |
+| `src/routes/privacy/` | Privacy page; the controller comes from the environment. |
 | `src/lib/redirect.ts` | `safeRedirectPath` (open-redirect guard), `loginUrl`, `invitePath`. |
 | `src/routes/` | `layout.tsx` (navbar), `index.tsx` (my lists / create), `login/`, `lists/[id]/` (owner view vs guest view), `account/` (display name, data export, account deletion), `activity/` (feed), `join/[token]/` (public preview + join). Internal links use the canonical trailing slash (`/lists/<id>/`). Destructive commands ask first (`ConfirmAction`, native popover); a command that changed nothing throws `UserError` instead of reporting success. Actions that end the session submit with `reloadDocument` (a client-side redirect to the current page shows nothing new). |
 | `tests/rls/`, `tests/auth/`, `tests/services/`, `tests/helpers/` | Integration tests (`pnpm test.integration`): five roles + owner blindness + pool rules; Better Auth flow and guard rails; services and the owner/guest split. |
@@ -257,12 +259,12 @@ Fixed and covered by `tests/`: policy recursion, pool visibility, `user_public_p
 ## 9. Open questions
 
 - Received gifts (built): cleared items stay in the DB (`is_cleared`, `cleared_at`), the owner has a collapsed "Received gifts" section with name, date and contributor names, guests do not see cleared items in the list, pool members see them under "Finished gifts", no automatic retention (deleted with the list or the account).
-- Production provisioning of the `mochi_*` roles and secrets (Dockerfile and CI are not written yet).
+- Production provisioning of the `mochi_*` roles and secrets, and the deployment manifests (hosting is not chosen yet).
 
 ---
 
 ## 10. Next steps
 
-1. The vertical slice exists (sign-in, lists, items, share link, join, reserve, pools, received gifts). The activity feed, list and wish editing, list deletion, account deletion, data export and e-mail invitations are built, as are wish icons and priorities, list dates, the received-gift celebration, QR codes, pasting a link and link previews. Next: the new design (stage 11 of the plan) and a visual pass by the user. Read data through `withUserContext` only.
-2. Wire the real providers: Google and GitHub client credentials, Mailtrap sender (enter secrets through the secure form).
-3. Write the privacy policy before the first real user.
+1. The vertical slice exists (sign-in, lists, items, share link, join, reserve, pools, received gifts). The activity feed, list and wish editing, list deletion, account deletion, data export and e-mail invitations are built, as are wish icons and priorities, list dates, the received-gift celebration, QR codes, pasting a link and link previews. Next: the new design (stage 11 of the plan) and a visual pass by the maintainer. Read data through `withUserContext` only.
+2. Wire the real providers: Google and GitHub client credentials, Mailtrap sender (secrets stay out of the repository).
+3. The privacy page (`/privacy/`) is a draft: have it checked before the first real user and set `PRIVACY_CONTROLLER` and `PRIVACY_CONTACT`. It describes what the code does, so change it together with anything that stores or sends personal data.

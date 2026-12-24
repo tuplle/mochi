@@ -1,0 +1,50 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# the jobs only read the repository and use no secrets, so pull requests from forks run the same way
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm fmt.check
+      - run: pnpm lint
+      - run: pnpm build.types
+      - run: pnpm test.unit
+      - run: pnpm drizzle:check
+      - name: Create .env for the throw-away database
+        run: |
+          cp .env.example .env
+          sed -i "s/^BETTER_AUTH_SECRET=.*/BETTER_AUTH_SECRET=$(openssl rand -hex 32)/" .env
+      - run: docker compose up -d --wait
+      - run: pnpm test.integration
+      - run: pnpm build
+      - run: pnpm test.e2e
+      - name: Container images
+        run: |
+          docker build --tag mochi .
+          docker build --target migrate --tag mochi-migrate .
+      - run: pnpm audit --prod
+      - name: Database log
+        if: failure()
+        run: docker compose logs db

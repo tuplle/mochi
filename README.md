@@ -5,6 +5,8 @@ sees what was reserved. See `AGENTS.md` for the product rules, decisions and con
 
 Stack: Qwik v2 + Qwik Router (Fastify), PostgreSQL 18 + Drizzle, Better Auth, Tailwind 4 + daisyUI 5.
 
+Status: in development, not deployed yet.
+
 ## Setup
 
 ```shell
@@ -30,7 +32,7 @@ Google and GitHub buttons appear once their client id and secret are set.
 ## Scripts
 
 | Script                                                        | What it does                                                        |
-|---------------------------------------------------------------|---------------------------------------------------------------------|
+| ------------------------------------------------------------- | ------------------------------------------------------------------- |
 | `pnpm dev` / `pnpm build` / `pnpm serve`                      | Dev server / production build / run the built Fastify server        |
 | `pnpm lint`, `pnpm build.types`                               | ESLint, TypeScript                                                  |
 | `pnpm test.unit`                                              | Unit tests (no database)                                            |
@@ -38,3 +40,34 @@ Google and GitHub buttons appear once their client id and secret are set.
 | `pnpm build && pnpm test.e2e`                                 | HTTP end-to-end test against the built server                       |
 | `pnpm db:up` / `db:down` / `db:reset` / `db:logs`             | Local database                                                      |
 | `pnpm drizzle:generate` / `drizzle:migrate` / `drizzle:check` | Migrations (custom SQL: `drizzle-kit generate --custom --name=...`) |
+
+## Containers
+
+```shell
+docker build -t mochi .                              # the app, listens on PORT (3000)
+docker build --target migrate -t mochi-migrate .     # one-off job: applies the migrations
+```
+
+Both read their configuration from the environment (see `.env.example`). The app does not start without `DATABASE_URL`,
+`DATABASE_URL_AUTH`, `BETTER_AUTH_URL`, `BETTER_AUTH_SECRET` and the two `MAILTRAP_*` sender settings. The `mochi_*`
+database roles must exist before the first migration (`docker/postgres/init/01-roles.sh`). Behind a proxy set `ORIGIN`
+and `CLIENT_IP_HEADER`.
+
+## Contributing
+
+Bug reports and ideas are welcome as issues. Please open an issue before sending a pull request.
+
+## Security
+
+See [SECURITY.md](SECURITY.md). Report vulnerabilities privately, not as issues.
+
+## License
+
+Copyright (C) 2026 tuplle
+
+Mochi is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public
+License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later
+version (`AGPL-3.0-or-later`). It is distributed without any warranty. See [LICENSE.txt](LICENSE.txt).
+
+`.agents/skills/daisyui/SKILL.md` is third-party content from [daisyui.com](https://daisyui.com/SKILL.md)
+(daisyUI, MIT license).

@@ -10,7 +10,7 @@ export function WishText({
 }) {
   return (
     <div class={layout}>
-      <div class="break-words font-medium">
+      <div class="font-medium break-words">
         {item.url ? (
           <a class="link" href={item.url} target="_blank" rel="noopener noreferrer nofollow">
             {item.name}
@@ -21,7 +21,7 @@ export function WishText({
       </div>
       <PriorityBadge priority={item.priority} />
       {item.price && <div class="text-sm opacity-70">€{item.price}</div>}
-      {item.description && <div class="whitespace-pre-line break-words text-sm opacity-70">{item.description}</div>}
+      {item.description && <div class="text-sm break-words whitespace-pre-line opacity-70">{item.description}</div>}
     </div>
   );
 }

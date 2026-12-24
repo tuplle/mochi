@@ -1,6 +1,11 @@
 {
   "name": "mochi",
   "description": "Mochi is a web app for sharing wishlists.",
+  "license": "AGPL-3.0-or-later",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/tuplle/mochi.git"
+  },
   "engines": {
     "node": ">=22.13.0"
   },
@@ -39,7 +44,7 @@
     "qwik": "qwik"
   },
   "devDependencies": {
-    "@eslint/js": "latest",
+    "@eslint/js": "^10.0.1",
     "@qwik.dev/core": "^2.0.0-rc.6",
     "@qwik.dev/router": "^2.0.0-rc.6",
     "@tailwindcss/vite": "^4.1.4",

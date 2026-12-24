@@ -12,6 +12,7 @@ import { type PlatformNode } from "@qwik.dev/router/middleware/node";
 import Fastify from "fastify";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { missingEnv } from "./lib/required-env";
 import { safeUrl } from "./lib/safe-url";
 import FastifyQwik from "./plugins/fastify-qwik";
 
@@ -48,6 +49,12 @@ process.on("uncaughtExceptionMonitor", (error, origin) => {
 });
 
 const start = async () => {
+  const missing = missingEnv(process.env);
+  if (missing.length) {
+    console.error(`Not starting. Not set: ${missing.join(", ")} (see .env.example)`);
+    process.exit(1);
+  }
+
   // Create the fastify server
   // https://fastify.dev/docs/latest/Guides/Getting-Started/
   const fastify = Fastify({
@@ -60,6 +67,16 @@ const start = async () => {
 
   // Start the fastify server
   await fastify.listen({ port: PORT, host: HOST });
+
+  // In a container the server is PID 1, which ignores signals it does not handle. Running requests
+  // are finished first; the database pools would keep the process alive, hence the exit.
+  for (const signal of ["SIGTERM", "SIGINT"] as const) {
+    process.once(signal, () => {
+      // a connection with a request in it now would otherwise stay open for the whole keep-alive time
+      fastify.server.keepAliveTimeout = 1;
+      void fastify.close().then(() => process.exit(0));
+    });
+  }
 };
 
 start();

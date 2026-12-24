@@ -26,8 +26,7 @@ import {
 } from "./services/wishlist";
 
 export type CommandResult =
-  | { ok: true; message?: string; redirectTo?: string; received?: ReceivedGift }
-  | { ok: false; message: string };
+  { ok: true; message?: string; redirectTo?: string; received?: ReceivedGift } | { ok: false; message: string };
 
 type Form = Record<string, unknown>;
 const text = (form: Form, key: string) => (typeof form[key] === "string" ? (form[key] as string) : "");

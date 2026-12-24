@@ -50,7 +50,10 @@ export const useCloseNameCard = routeAction$((_, ev) => {
 const STEPS = [
   { title: "Make a list", text: "Add your wishes with a link, a price and a note." },
   { title: "Share it", text: "Send a link. Anyone can look without signing in." },
-  { title: "Keep the surprise", text: "Others reserve a gift or split it. You learn who gave it only once you have it." },
+  {
+    title: "Keep the surprise",
+    text: "Others reserve a gift or split it. You learn who gave it only once you have it.",
+  },
 ];
 
 export default component$(() => {
@@ -68,10 +71,10 @@ export default component$(() => {
           <div class="hero-content text-center">
             <div class="max-w-md">
               <h1 class="text-4xl font-bold">Welcome to Mochi</h1>
-              <p class="pt-2 text-xl font-bold text-primary">Wishlists without spoilers</p>
+              <p class="text-primary pt-2 text-xl font-bold">Wishlists without spoilers</p>
               <p class="py-6">
-                Write down what you wish for and share the list with family and friends. They reserve gifts and split the
-                cost, and you never see what has been taken.
+                Write down what you wish for and share the list with family and friends. They reserve gifts and split
+                the cost, and you never see what has been taken.
               </p>
               <Link href="/login/" class="btn btn-primary">
                 Get started
@@ -154,7 +157,9 @@ export default component$(() => {
         <div class="card bg-base-100 shadow-sm">
           <div class="card-body gap-3">
             <h1 class="card-title text-2xl">Create your first list</h1>
-            <p class="opacity-70">Give it a name, add what you wish for, then share the link with the people who should see it.</p>
+            <p class="opacity-70">
+              Give it a name, add what you wish for, then share the link with the people who should see it.
+            </p>
             {createForm}
           </div>
         </div>
@@ -176,7 +181,7 @@ export default component$(() => {
                 </li>
               ))}
             </ul>
-            <details class="collapse collapse-arrow bg-base-100 shadow-sm">
+            <details class="collapse-arrow bg-base-100 collapse shadow-sm">
               <summary class="collapse-title font-medium">New list</summary>
               <div class="collapse-content">{createForm}</div>
             </details>

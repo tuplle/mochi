@@ -1,0 +1,13 @@
+# an allow list: .env and whatever else lies around never reaches the image
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.json
+!vite.config.ts
+!qwik.env.d.ts
+!drizzle.config.ts
+!adapters
+!drizzle
+!public
+!src

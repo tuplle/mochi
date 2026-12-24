@@ -38,7 +38,9 @@ export async function eraseAccount(db: Db, userId: string): Promise<void> {
  */
 export async function exportAccount(db: Db, authPool: Pool, userId: string) {
   const profile = (
-    await authPool.query("select email, display_name as name, image, invites_at, created_at from users where id = $1", [userId])
+    await authPool.query("select email, display_name as name, image, invites_at, created_at from users where id = $1", [
+      userId,
+    ])
   ).rows[0];
   if (!profile) throw new UserError("That account does not exist.");
   const sessions = (
@@ -57,7 +59,14 @@ export async function exportAccount(db: Db, authPool: Pool, userId: string) {
   const mine = await listMyLists(db, userId);
   // the owner view leaves these out for received wishes
   const receivedDetails = await withUserContext(db, userId, async (tx) =>
-    rows<{ id: string; description: string | null; url: string | null; price: string | null; icon: string | null; priority: number | null }>(
+    rows<{
+      id: string;
+      description: string | null;
+      url: string | null;
+      price: string | null;
+      icon: string | null;
+      priority: number | null;
+    }>(
       await tx.execute(sql`
         select id, description, url, price::text as price, icon, priority from list_items
         where is_cleared and list_id = any(array(select id from lists where owner_id = current_app_user_id()))`),
@@ -72,7 +81,14 @@ export async function exportAccount(db: Db, authPool: Pool, userId: string) {
       title: list.title,
       description: list.description,
       eventDate: view.list.eventDate,
-      wishes: view.items.map(({ name, description, url, price, icon, priority }) => ({ name, description, url, price, icon, priority })),
+      wishes: view.items.map(({ name, description, url, price, icon, priority }) => ({
+        name,
+        description,
+        url,
+        price,
+        icon,
+        priority,
+      })),
       received: view.received.map(({ id, name, clearedAt, contributors }) => ({
         name,
         ...details.get(id),

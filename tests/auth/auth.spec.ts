@@ -4,11 +4,11 @@
  * Covers the magic-link flow end to end (no HTTP server: `auth.handler` takes a
  * Web Request), the bridge from `session.user.id` to RLS (`withUserContext`)
  * and the guard rails (verified e-mail only, no provider tokens, no unsafe linking).
- * Social sign-in needs real provider credentials and is not exercised here.
+ * Social sign-in runs against a stand-in for GitHub (`fetch` is stubbed).
  */
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { callAuth, createAuth, displayNameFromEmail, initialDisplayName, stripProviderTokens, validateVerifiedEmail, withClientIp } from "../../src/lib/auth";
 import { createDb } from "../../src/lib/db/client";
 import { withUserContext } from "../../src/lib/db/context";
@@ -339,5 +339,72 @@ describe("sessions", () => {
     await signInWith(await requestMagicLink(other, "192.0.2.82"), "192.0.2.82");
     expect(await rows("select 1 from sessions where expires_at < now()")).toEqual([]);
     expect(await rows("select 1 from sessions s join users u on u.id = s.user_id where u.email = $1", [other])).toHaveLength(1);
+  });
+});
+
+describe("social sign-in", () => {
+  const email = `gita-${randomUUID().slice(0, 8)}@example.test`;
+  const github = createAuth({
+    databaseUrl: urls.auth,
+    baseURL: BASE,
+    secret: "test-secret-" + randomUUID(),
+    sendMail: async () => {},
+    github: { clientId: "test-id", clientSecret: "test-secret" },
+  });
+  let issued = 0;
+
+  beforeAll(() => {
+    vi.stubGlobal("fetch", async (input: string | URL | Request) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.startsWith("https://github.com/login/oauth/access_token")) {
+        issued++;
+        return Response.json({ access_token: `secret-access-${issued}`, token_type: "bearer", scope: "user:email" });
+      }
+      if (url === "https://api.github.com/user") return Response.json({ id: 4242, login: "gita", name: "Gita", email });
+      if (url === "https://api.github.com/user/emails") return Response.json([{ email, primary: true, verified: true }]);
+      throw new Error(`unexpected request: ${url}`);
+    });
+  });
+
+  afterAll(async () => {
+    vi.unstubAllGlobals();
+    await github.pool.end();
+  });
+
+  /** Starts the flow and comes back from "GitHub" with a code, as a browser would. */
+  async function signInWithGitHub() {
+    const start = await github.auth.handler(
+      new Request(BASE + "/api/auth/sign-in/social", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: BASE },
+        body: JSON.stringify({ provider: "github", callbackURL: "/" }),
+      }),
+    );
+    const { url } = (await start.json()) as { url: string };
+    const state = new URL(url).searchParams.get("state")!;
+    const cookie = start.headers
+      .getSetCookie()
+      .map((c) => c.split(";")[0])
+      .join("; ");
+    const back = await github.auth.handler(
+      new Request(`${BASE}/api/auth/callback/github?code=x&state=${state}`, { headers: { cookie } }),
+    );
+    expect(back.status).toBe(302);
+    expect(back.headers.get("location")).not.toContain("error");
+  }
+
+  const tokens = () =>
+    rows(
+      `select a.access_token, a.refresh_token, a.id_token from accounts a join users u on u.id = a.user_id
+       where u.email = $1`,
+      [email],
+    );
+
+  it("stores no provider token, neither when the account is created nor when it signs in again", async () => {
+    await signInWithGitHub();
+    expect(await tokens()).toEqual([{ access_token: null, refresh_token: null, id_token: null }]);
+    await signInWithGitHub();
+    expect(issued).toBe(2);
+    expect(await tokens()).toEqual([{ access_token: null, refresh_token: null, id_token: null }]);
   });
 });

@@ -40,7 +40,7 @@ export default component$(() => {
   const signOut = useSignOut();
 
   return (
-    <div class="min-h-screen bg-base-200">
+    <div class="bg-base-200 flex min-h-screen flex-col">
       <div class="navbar bg-base-100 shadow-sm">
         <div class="flex-1">
           <Link href="/" class="btn btn-ghost text-xl">
@@ -68,9 +68,20 @@ export default component$(() => {
           )}
         </div>
       </div>
-      <main class="mx-auto w-full max-w-3xl p-4 sm:p-6">
+      <main class="mx-auto w-full max-w-3xl grow p-4 sm:p-6">
         <Slot />
       </main>
+      <footer class="footer footer-horizontal footer-center text-base-content/60 p-4">
+        <nav class="flex gap-4">
+          {/* AGPL: whoever runs the app offers its source to the people who use it */}
+          <a class="link link-hover" href="https://github.com/tuplle/mochi">
+            Source code
+          </a>
+          <Link href="/privacy/" class="link link-hover">
+            Privacy
+          </Link>
+        </nav>
+      </footer>
     </div>
   );
 });

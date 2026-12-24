@@ -6,7 +6,14 @@ import { cleanIcon, WISH_ICON_KEYS, WISH_ICONS } from "~/lib/wish-icons";
 export function WishFields({
   item,
 }: {
-  item?: { name: string; icon: string | null; priority: number | null; url: string | null; price: string | null; description: string | null };
+  item?: {
+    name: string;
+    icon: string | null;
+    priority: number | null;
+    url: string | null;
+    price: string | null;
+    description: string | null;
+  };
 }) {
   // see EditDialog for `data-saved`
   const saved = (value: string | null | undefined) => (item ? { value: value ?? "", "data-saved": value ?? "" } : {});
@@ -75,7 +82,10 @@ export function WishFields({
                 data-saved={item && key === icon ? key : undefined}
                 data-default={!item && key === icon ? "" : undefined}
               />
-              <WishIcon icon={key} class="peer-checked:ring-2 peer-checked:ring-neutral forced-colors:peer-checked:border-4 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary" />
+              <WishIcon
+                icon={key}
+                class="peer-checked:ring-neutral peer-focus-visible:outline-primary peer-checked:ring-2 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 forced-colors:peer-checked:border-4"
+              />
             </label>
           ))}
         </div>

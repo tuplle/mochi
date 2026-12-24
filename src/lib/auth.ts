@@ -166,6 +166,10 @@ export function createAuth(config: AuthConfig) {
         create: {
           before: async (account) => ({ data: stripProviderTokens(account) }),
         },
+        // every later sign-in hands over fresh tokens
+        update: {
+          before: async (account) => ({ data: stripProviderTokens(account) }),
+        },
       },
     },
   });

@@ -135,11 +135,7 @@ function listFields(input: ListInput) {
   return { title, description: cleanText(input.description, 1000), eventDate: cleanDay(input.eventDate) };
 }
 
-export async function createList(
-  db: Db,
-  userId: string,
-  input: ListInput,
-): Promise<string> {
+export async function createList(db: Db, userId: string, input: ListInput): Promise<string> {
   const { title, description, eventDate } = listFields(input);
   return withUserContext(
     db,
@@ -228,7 +224,13 @@ export async function ownerListView(db: Db, userId: string, listId: string): Pro
     );
 
     // Received gifts: the contributor names come from the owner-safe event written by mark_item_received().
-    const received = rows<{ id: string; name: string; icon: string | null; cleared_at: string | null; contributors: unknown }>(
+    const received = rows<{
+      id: string;
+      name: string;
+      icon: string | null;
+      cleared_at: string | null;
+      contributors: unknown;
+    }>(
       await tx.execute(sql`
         select i.id, i.name, i.icon, i.cleared_at::text as cleared_at,
                (select e.metadata -> 'contributors' from activity_events e
@@ -269,7 +271,15 @@ export async function ownerListView(db: Db, userId: string, listId: string): Pro
     return {
       list,
       people,
-      items: items.map((r) => ({ id: r.id, name: r.name, icon: r.icon, priority: r.priority, description: r.description, url: r.url, price: r.price })),
+      items: items.map((r) => ({
+        id: r.id,
+        name: r.name,
+        icon: r.icon,
+        priority: r.priority,
+        description: r.description,
+        url: r.url,
+        price: r.price,
+      })),
       received,
       links,
       invitations,
@@ -285,12 +295,7 @@ export async function deleteList(db: Db, userId: string, listId: string): Promis
   if (removed.length === 0) throw new UserError("That is no longer there.");
 }
 
-export async function updateList(
-  db: Db,
-  userId: string,
-  listId: string,
-  input: ListInput,
-): Promise<void> {
+export async function updateList(db: Db, userId: string, listId: string, input: ListInput): Promise<void> {
   const { title, description, eventDate } = listFields(input);
   const changed = await withUserContext(db, userId, async (tx) =>
     rows(
@@ -309,7 +314,14 @@ function itemFields(input: Record<string, unknown>) {
   if (!name) throw new UserError("Give the item a name.");
   const price = cleanPrice(input.price);
   if (!price && cleanText(input.price, 20)) throw new UserError("Write the price as a number, for example 89.90.");
-  return { name, price, url: cleanUrl(input.url), description: cleanText(input.description, 1000), icon: cleanIcon(input.icon), priority: cleanPriority(input.priority) };
+  return {
+    name,
+    price,
+    url: cleanUrl(input.url),
+    description: cleanText(input.description, 1000),
+    icon: cleanIcon(input.icon),
+    priority: cleanPriority(input.priority),
+  };
 }
 
 export async function addItem(db: Db, userId: string, listId: string, input: Record<string, unknown>): Promise<void> {
@@ -463,13 +475,27 @@ export interface PublicListView {
   ownerName: string;
   /** Sent to one e-mail address: only that one can join. */
   invitation: boolean;
-  items: { id: string; name: string; icon: string | null; priority: number | null; description: string | null; url: string | null; price: string | null }[];
+  items: {
+    id: string;
+    name: string;
+    icon: string | null;
+    priority: number | null;
+    description: string | null;
+    url: string | null;
+    price: string | null;
+  }[];
 }
 
 export async function publicListByToken(db: Db, token: string): Promise<PublicListView | null> {
   if (!token || token.length > 200) return null;
   return withUserContext(db, null, async (tx) => {
-    const list = rows<{ title: string; description: string | null; event_date: string | null; owner_display_name: string; invitation: boolean }>(
+    const list = rows<{
+      title: string;
+      description: string | null;
+      event_date: string | null;
+      owner_display_name: string;
+      invitation: boolean;
+    }>(
       await tx.execute(sql`
         select title, description, event_date::text as event_date, owner_display_name, is_invitation_token(${token}) as invitation
         from guest_view_list_by_token(${token})`),
@@ -769,7 +795,8 @@ async function organizerUpdate(db: Db, userId: string, update: SQL, lock?: SQL):
     if (lock) await tx.execute(lock);
     return rows(await tx.execute(update));
   }).catch(translate);
-  if (changed.length === 0) throw new UserError("Nothing changed. The gift may have a new organizer, or somebody has left.");
+  if (changed.length === 0)
+    throw new UserError("Nothing changed. The gift may have a new organizer, or somebody has left.");
 }
 
 export async function setJoinMode(
@@ -806,7 +833,11 @@ export async function setShare(
 }
 
 export async function transferOrganizer(db: Db, userId: string, poolId: string, newOrganizerId: string): Promise<void> {
-  await organizerUpdate(db, userId, sql`update gift_pools set organizer_id = ${newOrganizerId} where id = ${poolId} returning id`);
+  await organizerUpdate(
+    db,
+    userId,
+    sql`update gift_pools set organizer_id = ${newOrganizerId} where id = ${poolId} returning id`,
+  );
 }
 
 /** Approves or declines a join request. An approved person still joins by themselves. */

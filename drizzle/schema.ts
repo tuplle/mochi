@@ -30,38 +30,20 @@ import { sql } from "drizzle-orm";
 // ENUMS
 // ============================================================================
 
-export const shareStatusEnum = pgEnum("share_status", [
-  "pending",
-  "accepted",
-  "revoked",
-]);
+export const shareStatusEnum = pgEnum("share_status", ["pending", "accepted", "revoked"]);
 
-export const reservationStatusEnum = pgEnum("reservation_status", [
-  "active",
-  "cancelled",
-  "fulfilled",
-]);
+export const reservationStatusEnum = pgEnum("reservation_status", ["active", "cancelled", "fulfilled"]);
 
 export const joinModeEnum = pgEnum("join_mode", ["open", "approval_required"]);
 
 // `auto`: equal split maintained by the database; `manual`: only the organizer sets the shares.
 export const poolSplitModeEnum = pgEnum("pool_split_mode", ["auto", "manual"]);
 
-export const joinRequestStatusEnum = pgEnum("join_request_status", [
-  "pending",
-  "approved",
-  "declined",
-]);
+export const joinRequestStatusEnum = pgEnum("join_request_status", ["pending", "approved", "declined"]);
 
-export const contributionStatusEnum = pgEnum("contribution_status", [
-  "pending",
-  "confirmed",
-]);
+export const contributionStatusEnum = pgEnum("contribution_status", ["pending", "confirmed"]);
 
-export const activityVisibilityEnum = pgEnum("activity_visibility", [
-  "owner_safe",
-  "guest_only",
-]);
+export const activityVisibilityEnum = pgEnum("activity_visibility", ["owner_safe", "guest_only"]);
 
 // ============================================================================
 // USERS & AUTHENTICATION (Better Auth)
@@ -82,9 +64,7 @@ export const users = pgTable("users", {
     .array()
     .notNull()
     .default(sql`'{}'`),
-  createdAt: timestamp("created_at", { withTimezone: true })
-    .notNull()
-    .defaultNow(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
     .defaultNow()
@@ -102,9 +82,7 @@ export const sessions = pgTable(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     ipAddress: text("ip_address"),
     userAgent: text("user_agent"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -112,7 +90,7 @@ export const sessions = pgTable(
   },
   (table) => ({
     userIdx: index("idx_sessions_user").on(table.userId),
-  })
+  }),
 );
 
 export const accounts = pgTable(
@@ -138,9 +116,7 @@ export const accounts = pgTable(
     }),
     scope: text("scope"),
     password: text("password"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -148,11 +124,8 @@ export const accounts = pgTable(
   },
   (table) => ({
     userIdx: index("idx_accounts_user").on(table.userId),
-    uniqueProviderAccount: uniqueIndex("uq_accounts_provider_account").on(
-      table.providerId,
-      table.accountId
-    ),
-  })
+    uniqueProviderAccount: uniqueIndex("uq_accounts_provider_account").on(table.providerId, table.accountId),
+  }),
 );
 
 export const verifications = pgTable(
@@ -162,9 +135,7 @@ export const verifications = pgTable(
     identifier: text("identifier").notNull(),
     value: text("value").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow()
@@ -172,7 +143,7 @@ export const verifications = pgTable(
   },
   (table) => ({
     identifierIdx: index("idx_verifications_identifier").on(table.identifier),
-  })
+  }),
 );
 
 // ============================================================================
@@ -190,16 +161,12 @@ export const lists = pgTable(
     description: text("description"),
     // the birthday or celebration the list is for
     eventDate: date("event_date"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     ownerIdx: index("idx_lists_owner").on(table.ownerId),
-  })
+  }),
 );
 
 export const listItems = pgTable(
@@ -219,12 +186,8 @@ export const listItems = pgTable(
     icon: text("icon"),
     isCleared: boolean("is_cleared").notNull().default(false),
     clearedAt: timestamp("cleared_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     listIdx: index("idx_list_items_list").on(table.listId),
@@ -232,9 +195,9 @@ export const listItems = pgTable(
     priorityCheck: check("list_items_priority_check", sql`${table.priority} IN (1, 2)`),
     iconCheck: check(
       "list_items_icon_check",
-      sql`${table.icon} IN ('gift', 'book', 'headphones', 'music', 'game', 'puzzle', 'art', 'camera', 'computer', 'phone', 'watch', 'jewellery', 'clothes', 'shoes', 'bike', 'sport', 'outdoor', 'travel', 'ticket', 'kitchen', 'drink', 'home', 'garden', 'pet')`
+      sql`${table.icon} IN ('gift', 'book', 'headphones', 'music', 'game', 'puzzle', 'art', 'camera', 'computer', 'phone', 'watch', 'jewellery', 'clothes', 'shoes', 'bike', 'sport', 'outdoor', 'travel', 'ticket', 'kitchen', 'drink', 'home', 'garden', 'pet')`,
     ),
-  })
+  }),
 );
 
 // ============================================================================
@@ -255,20 +218,15 @@ export const listShares = pgTable(
     invitedEmail: text("invited_email"),
     status: shareStatusEnum("status").notNull().default("pending"),
     canReserve: boolean("can_reserve").notNull().default(true),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     acceptedAt: timestamp("accepted_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
   },
   (table) => ({
     listIdx: index("idx_list_shares_list").on(table.listId),
     userIdx: index("idx_list_shares_user").on(table.userId),
-    uniqueListUser: uniqueIndex("uq_list_shares_list_user").on(
-      table.listId,
-      table.userId
-    ),
-  })
+    uniqueListUser: uniqueIndex("uq_list_shares_list_user").on(table.listId, table.userId),
+  }),
 );
 
 // ============================================================================
@@ -286,9 +244,7 @@ export const reservations = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     status: reservationStatusEnum("status").notNull().default("active"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
   },
   (table) => ({
@@ -299,7 +255,7 @@ export const reservations = pgTable(
     oneActivePerItem: uniqueIndex("uq_one_active_reservation_per_item")
       .on(table.itemId)
       .where(sql`${table.status} = 'active'`),
-  })
+  }),
 );
 
 // ============================================================================
@@ -319,16 +275,12 @@ export const giftPools = pgTable(
       .references(() => users.id, { onDelete: "restrict" }),
     joinMode: joinModeEnum("join_mode").notNull().default("open"),
     splitMode: poolSplitModeEnum("split_mode").notNull().default("auto"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     organizerIdx: index("idx_gift_pools_organizer").on(table.organizerId),
-  })
+  }),
 );
 
 export const joinRequests = pgTable(
@@ -342,18 +294,13 @@ export const joinRequests = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     status: joinRequestStatusEnum("status").notNull().default("pending"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
   },
   (table) => ({
     poolIdx: index("idx_join_requests_pool").on(table.poolId),
-    uniquePoolUser: uniqueIndex("uq_join_requests_pool_user").on(
-      table.poolId,
-      table.userId
-    ),
-  })
+    uniquePoolUser: uniqueIndex("uq_join_requests_pool_user").on(table.poolId, table.userId),
+  }),
 );
 
 export const giftContributions = pgTable(
@@ -372,26 +319,19 @@ export const giftContributions = pgTable(
       scale: 2,
     }),
     status: contributionStatusEnum("status").notNull().default("pending"),
-    joinedAt: timestamp("joined_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
     poolIdx: index("idx_gift_contributions_pool").on(table.poolId),
-    contributorIdx: index("idx_gift_contributions_contributor").on(
-      table.contributorId
-    ),
-    uniquePoolContributor: uniqueIndex("uq_gift_contributions_pool_user").on(
-      table.poolId,
-      table.contributorId
-    ),
+    contributorIdx: index("idx_gift_contributions_contributor").on(table.contributorId),
+    uniquePoolContributor: uniqueIndex("uq_gift_contributions_pool_user").on(table.poolId, table.contributorId),
     percentageRange: check(
       "chk_share_percentage_range",
-      sql`${table.sharePercentage} > 0 AND ${table.sharePercentage} <= 100`
+      sql`${table.sharePercentage} > 0 AND ${table.sharePercentage} <= 100`,
     ),
     // sum(share_percentage) <= 100 PER POOL is a cross-row rule: enforced by a
     // deferred constraint trigger (see the rules migration).
-  })
+  }),
 );
 
 // ============================================================================
@@ -414,18 +354,13 @@ export const activityEvents = pgTable(
     eventType: text("event_type").notNull(),
     visibilityScope: activityVisibilityEnum("visibility_scope").notNull(),
     metadata: jsonb("metadata").notNull().default({}),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => ({
-    listCreatedIdx: index("idx_activity_events_list").on(
-      table.listId,
-      table.createdAt
-    ),
+    listCreatedIdx: index("idx_activity_events_list").on(table.listId, table.createdAt),
     // received gifts are looked up by wish, and deleting a wish does the same
     itemIdx: index("idx_activity_events_item").on(table.itemId),
-  })
+  }),
 );
 
 // ============================================================================
@@ -451,12 +386,10 @@ export const notices = pgTable(
     listTitle: text("list_title").notNull(),
     itemName: text("item_name").notNull(),
     share: numeric("share", { precision: 5, scale: 2 }),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     mailedAt: timestamp("mailed_at", { withTimezone: true }),
   },
   (table) => ({
     userCreatedIdx: index("idx_notices_user").on(table.userId, table.createdAt),
-  })
+  }),
 );

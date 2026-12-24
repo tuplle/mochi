@@ -8,8 +8,9 @@
  *
  *   pnpm build && pnpm test.e2e
  */
-import { spawn, execFileSync } from "node:child_process";
+import { spawn, spawnSync, execFileSync } from "node:child_process";
 import { createWriteStream, existsSync, readdirSync, readFileSync } from "node:fs";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +43,8 @@ Object.assign(env, {
   GOOGLE_CLIENT_ID: "",
   GITHUB_CLIENT_ID: "",
   CLIENT_IP_HEADER: "x-test-ip", // as behind a proxy: every test client gets its own address
+  PRIVACY_CONTROLLER: "E2E Operator",
+  PRIVACY_CONTACT: "privacy@example.test",
 });
 env.NODE_ENV = "development"; // the only mode in which a sign-in link is logged
 
@@ -59,10 +62,16 @@ server.stderr.pipe(log);
 const stop = () => server.kill();
 process.on("exit", stop);
 
-let pass = 0, fail = 0;
+let pass = 0,
+  fail = 0;
 const check = (name, cond, extra = "") => {
-  if (cond) { pass++; console.log("  ok  ", name); }
-  else { fail++; console.log("  FAIL", name, extra); }
+  if (cond) {
+    pass++;
+    console.log("  ok  ", name);
+  } else {
+    fail++;
+    console.log("  FAIL", name, extra);
+  }
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -75,25 +84,38 @@ class Client {
     const h = { origin: BASE, "x-test-ip": this.ip, ...headers };
     if (this.jar.size) h.cookie = [...this.jar].map(([k, v]) => `${k}=${v}`).join("; ");
     let body;
-    if (form) { h["content-type"] = "application/x-www-form-urlencoded"; body = new URLSearchParams(form).toString(); }
-    if (json) { h["content-type"] = "application/json"; body = JSON.stringify(json); }
+    if (form) {
+      h["content-type"] = "application/x-www-form-urlencoded";
+      body = new URLSearchParams(form).toString();
+    }
+    if (json) {
+      h["content-type"] = "application/json";
+      body = JSON.stringify(json);
+    }
     const res = await fetch(url, { method: form || json ? "POST" : method, headers: h, body, redirect: "manual" });
     this.lastSetCookies = res.headers.getSetCookie();
     for (const c of res.headers.getSetCookie()) {
       const [pair] = c.split(";");
       const i = pair.indexOf("=");
-      const name = pair.slice(0, i), value = pair.slice(i + 1);
-      if (/max-age=0/i.test(c) || value === "") this.jar.delete(name); else this.jar.set(name, value);
+      const name = pair.slice(0, i),
+        value = pair.slice(i + 1);
+      if (/max-age=0/i.test(c) || value === "") this.jar.delete(name);
+      else this.jar.set(name, value);
     }
     const text = res.status >= 300 && res.status < 400 ? "" : await res.text();
     return { status: res.status, location: res.headers.get("location"), text, headers: res.headers };
   }
-  get(path) { return this.req(path); }
+  get(path) {
+    return this.req(path);
+  }
   /** posts the Qwik action form on `page` whose markup contains `marker` (the navbar sign-out form is always first) */
   async act(page, form, marker) {
     const html = (await this.get(page)).text;
     const needle = marker ?? (form && Object.keys(form).length ? `name="${Object.keys(form)[0]}"` : "");
-    const forms = html.split("<form").slice(1).map((f) => f.slice(0, f.indexOf("</form>")));
+    const forms = html
+      .split("<form")
+      .slice(1)
+      .map((f) => f.slice(0, f.indexOf("</form>")));
     const hit = forms.find((f) => f.includes("qaction=") && f.includes(needle) && !f.includes("Sign out"));
     const id = hit?.match(/qaction=([A-Za-z0-9_-]+)/)?.[1];
     if (!id) throw new Error(`no action form containing ${needle} on ${page}`);
@@ -103,12 +125,17 @@ class Client {
 
 /** every form that sends `cmd` sits in a popover, so one click cannot run it */
 const confirmed = (html, cmd) => {
-  const forms = html.split("<form").length > 1 ? html.match(new RegExp(`name="cmd"[^>]*value="${cmd}"|value="${cmd}"[^>]*name="cmd"`, "g")) ?? [] : [];
-  const inPopover = html.match(new RegExp(`<div(?=[^>]*\\spopover)[^>]*>(?:(?!</form>)[\\s\\S])*?value="${cmd}"`, "g")) ?? [];
+  const forms =
+    html.split("<form").length > 1
+      ? (html.match(new RegExp(`name="cmd"[^>]*value="${cmd}"|value="${cmd}"[^>]*name="cmd"`, "g")) ?? [])
+      : [];
+  const inPopover =
+    html.match(new RegExp(`<div(?=[^>]*\\spopover)[^>]*>(?:(?!</form>)[\\s\\S])*?value="${cmd}"`, "g")) ?? [];
   return forms.length > 0 && inPopover.length === forms.length;
 };
 
-const sentLinks = () => [...readFileSync(logPath, "utf8").matchAll(/http[^\s"]*magic-link\/verify[^\s"]*/g)].map((m) => m[0]);
+const sentLinks = () =>
+  [...readFileSync(logPath, "utf8").matchAll(/http[^\s"]*magic-link\/verify[^\s"]*/g)].map((m) => m[0]);
 
 async function signIn(client, email) {
   const before = sentLinks().length;
@@ -120,38 +147,151 @@ async function signIn(client, email) {
 }
 
 try {
-  for (let i = 0; i < 50; i++) { try { await fetch(BASE + "/"); break; } catch { await sleep(200); } }
+  for (let i = 0; i < 50; i++) {
+    try {
+      await fetch(BASE + "/");
+      break;
+    } catch {
+      await sleep(200);
+    }
+  }
 
   console.log("## anonymous");
   const anon = new Client();
   const home = await anon.get("/");
   check("home page 200 with the landing", home.status === 200 && home.text.includes("Get started"));
-  check("the landing welcomes and explains", ["Welcome to Mochi", "How it works", "Good to know"].every((t) => home.text.includes(t)));
+  check(
+    "the landing welcomes and explains",
+    ["Welcome to Mochi", "How it works", "Good to know"].every((t) => home.text.includes(t)),
+  );
+  for (const [name, res] of [
+    ["home page", home],
+    ["auth endpoint", await anon.get("/api/auth/ok")],
+  ]) {
+    check(
+      `${name} sends the security headers, no HSTS over plain http`,
+      res.headers.get("x-content-type-options") === "nosniff" &&
+        res.headers.get("x-frame-options") === "DENY" &&
+        res.headers.get("referrer-policy") === "strict-origin-when-cross-origin" &&
+        (res.headers.get("content-security-policy") ?? "").includes("frame-ancestors 'none'") &&
+        !res.headers.get("strict-transport-security"),
+    );
+  }
+  const nonceOf = (res) => res.headers.get("content-security-policy")?.match(/script-src 'self' 'nonce-([^']+)'/)?.[1];
+  const nonce = nonceOf(home);
+  // empty scripts and data blocks (qwik/state, ...) are not executed, script files are covered by 'self'
+  const inline = [...home.text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
+    .filter(([, attrs, body]) => body.trim() && !/\ssrc=|type="(qwik\/|application\/)/.test(attrs))
+    .map((m) => m[1]);
+  check(
+    "every inline script carries the CSP nonce",
+    !!nonce && inline.length > 0 && inline.every((attrs) => attrs.includes(`nonce="${nonce}"`)),
+    JSON.stringify({ nonce, inline }),
+  );
+  check("every response gets a new nonce", !!nonce && nonceOf(await anon.get("/")) !== nonce);
+  check("every page links to the source code", home.text.includes('href="https://github.com/tuplle/mochi"'));
+  const securityTxt = await anon.get("/.well-known/security.txt");
+  const expires = Date.parse(securityTxt.text.match(/^Expires: (.+)$/m)?.[1] ?? "");
+  check(
+    "security.txt names a contact and has not expired",
+    securityTxt.status === 200 && securityTxt.text.includes("Contact: https://") && expires > Date.now(),
+    `${securityTxt.status} ${securityTxt.text.slice(0, 80)}`,
+  );
   const gate = await anon.get("/lists/00000000-0000-0000-0000-000000000000/");
-  check("protected list redirects to login with return-to", gate.status === 302 && gate.location?.includes("/login/?redirectTo=%2Flists%2F"), gate.location);
+  check(
+    "protected list redirects to login with return-to",
+    gate.status === 302 && gate.location?.includes("/login/?redirectTo=%2Flists%2F"),
+    gate.location,
+  );
   check("auth health endpoint", (await anon.get("/api/auth/ok")).text === '{"ok":true}');
   const login = await anon.get("/login/");
   check("login page 200 with the e-mail form", login.status === 200 && login.text.includes("Email me a sign-in link"));
-  check("login: unsafe redirectTo is neutralised", (await anon.get("/login/?redirectTo=https://evil.example/x")).text.includes('value="/"'));
+  check(
+    "login: unsafe redirectTo is neutralised",
+    (await anon.get("/login/?redirectTo=https://evil.example/x")).text.includes('value="/"'),
+  );
   check("no Google/GitHub buttons without credentials", !login.text.includes("Continue with Google"));
-  check("foreign-origin POST to auth with a cookie is refused", (await anon.req("/api/auth/sign-in/magic-link", { json: { email: "a@b.test" }, headers: { origin: "https://evil.example", cookie: "x=y" } })).status === 403);
+  check(
+    "foreign-origin POST to auth with a cookie is refused",
+    (
+      await anon.req("/api/auth/sign-in/magic-link", {
+        json: { email: "a@b.test" },
+        headers: { origin: "https://evil.example", cookie: "x=y" },
+      })
+    ).status === 403,
+  );
+
+  console.log("## privacy");
+  const privacy = await anon.get("/privacy/");
+  check(
+    "privacy page names the controller from the environment",
+    privacy.status === 200 &&
+      privacy.text.includes("E2E Operator") &&
+      privacy.text.includes('href="mailto:privacy@example.test"'),
+    String(privacy.status),
+  );
+  check(
+    "privacy page says who can see a shared list, and what is kept how long",
+    [
+      "can see the list, its wishes and your name without signing in",
+      "If you ask for a sign-in link, your address is kept with that request",
+      "How long server logs are kept depends on how this installation is run",
+    ].every((sentence) => privacy.text.includes(sentence)) && !privacy.text.includes("Everything else is kept"),
+  );
+  const linksToPrivacy = (html) => html.split('href="/privacy/"').length - 1;
+  check("footer links to the privacy page", linksToPrivacy(home.text) === 1);
+  check("the sign-in card links to it too", linksToPrivacy(login.text) === 2);
+  // the same build without the two variables
+  const bare = spawn("node", ["server/entry.fastify.js"], {
+    cwd: ROOT,
+    env: { ...env, PORT: "3997", PRIVACY_CONTROLLER: "", PRIVACY_CONTACT: "" },
+    stdio: "ignore",
+  });
+  try {
+    let res;
+    for (let i = 0; i < 50 && !res; i++) res = await fetch("http://localhost:3997/privacy/").catch(() => sleep(200));
+    check(
+      "without a configured controller the page says so",
+      res?.status === 200 && (await res.text()).includes("has not added its contact details"),
+    );
+  } finally {
+    bare.kill();
+  }
 
   console.log("## owner signs in");
   const owner = new Client();
   const s = await signIn(owner, `olga-${Date.now()}@example.test`);
-  check("magic link request accepted, verification redirects", s.requestStatus === 200 && s.verifyStatus === 302, JSON.stringify(s));
-  check("session cookie stored", [...owner.jar.keys()].some((k) => k.includes("session_token")));
+  check(
+    "magic link request accepted, verification redirects",
+    s.requestStatus === 200 && s.verifyStatus === 302,
+    JSON.stringify(s),
+  );
+  check(
+    "session cookie stored",
+    [...owner.jar.keys()].some((k) => k.includes("session_token")),
+  );
   const home2 = await owner.get("/");
   check("signed-in home shows the empty state", home2.text.includes("Create your first list"));
   check("e-mail is not serialized into the page", !/olga-\d+@example\.test/.test(home2.text));
 
   console.log("## owner creates a list and wishes");
   const created = await owner.act("/", { title: "Birthday 2027", eventDate: "2027-06-12" });
-  check("create list redirects to /lists/<id>/", created.status === 302 && /\/lists\/[0-9a-f-]{36}\/$/.test(created.location ?? ""), created.location);
+  check(
+    "create list redirects to /lists/<id>/",
+    created.status === 302 && /\/lists\/[0-9a-f-]{36}\/$/.test(created.location ?? ""),
+    created.location,
+  );
   const listPath = new URL(created.location, BASE).pathname;
   let page = (await owner.get(listPath)).text;
   check("empty-list onboarding is shown", page.includes("Your list is empty"));
-  await owner.act(listPath, { cmd: "addItem", name: "Mountain bike", url: "https://shop.example/bike", price: "499,00", icon: "camera", priority: "2" });
+  await owner.act(listPath, {
+    cmd: "addItem",
+    name: "Mountain bike",
+    url: "https://shop.example/bike",
+    price: "499,00",
+    icon: "camera",
+    priority: "2",
+  });
   await owner.act(listPath, { cmd: "addItem", name: "Hostile link", url: "javascript:alert(1)" });
   page = (await owner.get(listPath)).text;
   check("item listed with its price", page.includes("Mountain bike") && page.includes("499.00"));
@@ -168,30 +308,62 @@ try {
   console.log("## anonymous visitor opens the share link");
   const visitor = new Client();
   const pub = await visitor.get(joinPath);
-  check("public page shows the list, its items and the owner's name", pub.status === 200 && pub.text.includes("Mountain bike") && /olga-\d+(&#39;|')s wishlist/.test(pub.text), pub.text.slice(0, 200));
+  check(
+    "public page shows the list, its items and the owner's name",
+    pub.status === 200 && pub.text.includes("Mountain bike") && /olga-\d+(&#39;|')s wishlist/.test(pub.text),
+    pub.text.slice(0, 200),
+  );
   check("public page marks a dream wish", pub.text.includes("Dream wish"));
   check("public page shows the list's date", pub.text.includes("12 June 2027"));
   check("public page shows the wishes' icons", pub.text.includes("lucide-camera") && pub.text.includes("lucide-gift"));
   console.log("## link previews");
   const tags = (html) => [...html.matchAll(/<meta[^>]*>/g)].map((m) => m[0]).join("\n");
-  for (const [name, html] of [["home", (await visitor.get("/")).text], ["invitation", pub.text]]) {
-    check(`${name}: has a preview card`, tags(html).includes(`content="${BASE}/og.png"`) && /property="og:title"/.test(tags(html)), tags(html));
+  for (const [name, html] of [
+    ["home", (await visitor.get("/")).text],
+    ["invitation", pub.text],
+  ]) {
+    check(
+      `${name}: has a preview card`,
+      tags(html).includes(`content="${BASE}/og.png"`) && /property="og:title"/.test(tags(html)),
+      tags(html),
+    );
   }
-  check("the invitation's card says nothing about the list", !/Birthday|Mountain|olga/.test(tags(pub.text)), tags(pub.text));
+  check(
+    "the invitation's card says nothing about the list",
+    !/Birthday|Mountain|olga/.test(tags(pub.text)),
+    tags(pub.text),
+  );
   check("the invitation is not for search engines", /<meta(?=[^>]*name="robots")[^>]*content="noindex"/.test(pub.text));
   const image = await fetch(`${BASE}/og.png`);
-  check("the preview image is served", image.status === 200 && image.headers.get("content-type") === "image/png", `${image.status} ${image.headers.get("content-type")}`);
+  check(
+    "the preview image is served",
+    image.status === 200 && image.headers.get("content-type") === "image/png",
+    `${image.status} ${image.headers.get("content-type")}`,
+  );
 
   check("public page offers sign-in", pub.text.includes("Sign in to join"));
-  check("public page has NO reservation status or controls", !/>Reserve<|Reserved|organiz|Join this gift/i.test(pub.text));
+  check(
+    "public page has NO reservation status or controls",
+    !/>Reserve<|Reserved|organiz|Join this gift/i.test(pub.text),
+  );
   check("bogus token: 404", (await visitor.get("/join/nope/")).status === 404);
 
   console.log("## a pasted link");
   const paste = (link) => visitor.act("/", { link });
   const pasted = await paste(`  ${joinUrl}  `);
-  check("a pasted share link leads to its invitation", pasted.status === 302 && pasted.location === joinPath, `${pasted.status} ${pasted.location}`);
+  check(
+    "a pasted share link leads to its invitation",
+    pasted.status === 302 && pasted.location === joinPath,
+    `${pasted.status} ${pasted.location}`,
+  );
   const foreign = await paste(joinUrl.replace("localhost:3996", "evil.example"));
-  check("a link to another site is refused", foreign.status !== 302 && foreign.text.includes("That is not a link to a Mochi list.") && foreign.text.includes('aria-describedby="open-link-error"'), `${foreign.status} ${foreign.location}`);
+  check(
+    "a link to another site is refused",
+    foreign.status !== 302 &&
+      foreign.text.includes("That is not a link to a Mochi list.") &&
+      foreign.text.includes('aria-describedby="open-link-error"'),
+    `${foreign.status} ${foreign.location}`,
+  );
 
   console.log("## guest signs in, joins, reserves");
   const guest = new Client();
@@ -204,7 +376,7 @@ try {
   check("guest view offers Reserve", page.includes("Reserve"));
   check("guest view is not the owner view", !page.includes("Add to list"));
   const itemId = page.match(/name="itemId"[^>]*value="([0-9a-f-]{36})"|value="([0-9a-f-]{36})"[^>]*name="itemId"/);
-  const bikeId = (itemId?.[1] ?? itemId?.[2]);
+  const bikeId = itemId?.[1] ?? itemId?.[2];
   await guest.act(listPath, { cmd: "reserve", itemId: bikeId });
   page = (await guest.get(listPath)).text;
   check("guest now organizes the gift", page.includes("You are organizing this gift"));
@@ -214,7 +386,11 @@ try {
   /** the value of the hidden field `name` in the first form on the list page that contains `near` */
   const field = async (client, name, near = `name="${name}"`) => {
     const html = (await client.get(listPath)).text;
-    const form = html.split("<form").slice(1).map((f) => f.slice(0, f.indexOf("</form>"))).find((f) => f.includes(near) && f.includes(`name="${name}"`));
+    const form = html
+      .split("<form")
+      .slice(1)
+      .map((f) => f.slice(0, f.indexOf("</form>")))
+      .find((f) => f.includes(near) && f.includes(`name="${name}"`));
     const hit = form?.match(new RegExp(`name="${name}"[^>]*value="([^"]+)"|value="([^"]+)"[^>]*name="${name}"`));
     if (!hit) throw new Error(`no field ${name} near ${near}`);
     return hit[1] ?? hit[2];
@@ -242,7 +418,10 @@ try {
   check("request to join is pending", (await hana.get(listPath)).text.includes("Request sent"));
   await guest.act(listPath, { cmd: "decide", requestId: await field(guest, "requestId"), decision: "decline" });
   const declined = (await hana.get(listPath)).text;
-  check("declined guest is told and gets no dead button", declined.includes("The organizer declined your request") && !declined.includes("Ask to join"));
+  check(
+    "declined guest is told and gets no dead button",
+    declined.includes("The organizer declined your request") && !declined.includes("Ask to join"),
+  );
 
   const ivo = await newGuest("ivo");
   await ivo.act(listPath, { cmd: "joinPool", poolId });
@@ -261,27 +440,50 @@ try {
   const guestPage = (await guest.get(listPath)).text;
   for (const cmd of ["leavePool", "leaveList"]) check(`guest: ${cmd} asks first`, confirmed(guestPage, cmd));
   const ownerPage = (await owner.get(listPath)).text;
-  for (const cmd of ["receive", "removeItem", "revokeLink", "removeMember"]) check(`owner: ${cmd} asks first`, confirmed(ownerPage, cmd));
+  for (const cmd of ["receive", "removeItem", "revokeLink", "removeMember"])
+    check(`owner: ${cmd} asks first`, confirmed(ownerPage, cmd));
   check("share input validates in the browser", /<input(?=[^>]*name="percent")[^>]*pattern=/.test(guestPage));
   check("wish name cannot be only spaces", /<input(?=[^>]*name="name")[^>]*pattern=/.test(ownerPage));
 
-  check("an organizer with others is told to hand over, without a dead button", guestPage.includes("Hand over organizing to someone else first") && !/btn-error[^>]*>\s*Leave gift/.test(guestPage));
-  check("leaving the list is explained to an organizer with others, without a dead button", guestPage.includes("Others joined a gift you organize") && !/btn-error[^>]*>\s*Leave list/.test(guestPage));
+  check(
+    "an organizer with others is told to hand over, without a dead button",
+    guestPage.includes("Hand over organizing to someone else first") && !/btn-error[^>]*>\s*Leave gift/.test(guestPage),
+  );
+  check(
+    "leaving the list is explained to an organizer with others, without a dead button",
+    guestPage.includes("Others joined a gift you organize") && !/btn-error[^>]*>\s*Leave list/.test(guestPage),
+  );
 
   console.log("## owner removes a person");
   const beforeRemoval = (await owner.get(listPath)).text;
-  check("owner sees who is on the list", beforeRemoval.includes("People on this list") && /gus-\d+/.test(beforeRemoval));
+  check(
+    "owner sees who is on the list",
+    beforeRemoval.includes("People on this list") && /gus-\d+/.test(beforeRemoval),
+  );
   await owner.act(listPath, { cmd: "removeMember", userId: gusId });
   check("removed person loses the list", (await gus.get(listPath)).status === 404);
-  check("and cannot come back through the link", (await gus.act(joinPath, {}, "Join this list")).text.includes("This link is not valid any more."));
+  check(
+    "and cannot come back through the link",
+    (await gus.act(joinPath, {}, "Join this list")).text.includes("This link is not valid any more."),
+  );
 
   console.log("## OWNER BLINDNESS over HTTP");
   const op = (await owner.get(listPath)).text;
-  check("owner page: no reservation/pool/organizer wording", !/Reserved|organiz|Join this gift|Leave this list/i.test(op));
-  check("owner still sees an ordinary wish with 'I received it'", op.includes("Mountain bike") && op.includes("I received it"));
+  check(
+    "owner page: no reservation/pool/organizer wording",
+    !/Reserved|organiz|Join this gift|Leave this list/i.test(op),
+  );
+  check(
+    "owner still sees an ordinary wish with 'I received it'",
+    op.includes("Mountain bike") && op.includes("I received it"),
+  );
   const attempt = await owner.act(listPath, { cmd: "reserve", itemId: bikeId });
   const after = (await owner.get(listPath)).text;
-  check("owner's reserve attempt is rejected with a clear message", attempt.status === 200 && attempt.text.includes("You are not allowed to do that."), String(attempt.status));
+  check(
+    "owner's reserve attempt is rejected with a clear message",
+    attempt.status === 200 && attempt.text.includes("You are not allowed to do that."),
+    String(attempt.status),
+  );
   check("still free of reservation data after the attempt", !/Reserved|organiz/i.test(after));
   check("the message is a toast", /class="toast[\s\S]*?You are not allowed to do that\./.test(attempt.text));
   check("a faded toast does not swallow clicks", /class="toast [^"]*pointer-events-none/.test(attempt.text));
@@ -291,7 +493,10 @@ try {
   const dialog = unwrapped.text.match(/<dialog[^>]* open[\s\S]*?<\/dialog>/)?.[0] ?? "";
   check("the givers are celebrated right away", dialog.includes("Gifted with love by") && /gita-\d+/.test(dialog));
   const rec = (await owner.get(listPath)).text;
-  check("owner sees 'Received gifts' with the contributor's name", rec.includes("Received gifts") && /From gita-\d+/.test(rec));
+  check(
+    "owner sees 'Received gifts' with the contributor's name",
+    rec.includes("Received gifts") && /From gita-\d+/.test(rec),
+  );
   check("contributor shares are not shown to the owner", !/\d\d(\.\d+)?\s?%/.test(rec));
 
   console.log("## display name");
@@ -310,10 +515,20 @@ try {
   check("and the same page already shows the new name", accountLink("Nora Novak").test(renamed.text));
   check("others see the new name", (await owner.get(listPath)).text.includes("Nora Novak"));
   check("an empty name is refused", (await nora.act("/account/", { name: "   " })).text.includes("Enter your name."));
-  check("a too long name is refused", (await nora.act("/account/", { name: "x".repeat(61) })).text.includes("at most 60 characters"));
-  check("the account page has no e-mail address in it", !/nora-\d+@example\.test/.test((await nora.get("/account/")).text));
+  check(
+    "a too long name is refused",
+    (await nora.act("/account/", { name: "x".repeat(61) })).text.includes("at most 60 characters"),
+  );
+  check(
+    "the account page has no e-mail address in it",
+    !/nora-\d+@example\.test/.test((await nora.get("/account/")).text),
+  );
   const gate2 = await new Client().get("/account/");
-  check("the account page needs sign-in", gate2.status === 302 && gate2.location?.includes("redirectTo=%2Faccount%2F"), gate2.location);
+  check(
+    "the account page needs sign-in",
+    gate2.status === 302 && gate2.location?.includes("redirectTo=%2Faccount%2F"),
+    gate2.location,
+  );
 
   const pia = new Client();
   const piaName = `pia-${Date.now()}`;
@@ -325,108 +540,220 @@ try {
   const ownerFeed = (await owner.get("/activity/")).text;
   check("the navbar links to the activity page", /href="\/activity\/"/.test(ownerFeed));
   check("the owner hears who joined", /gita-\d+ joined your list/.test(ownerFeed));
-  check("and nothing about gifts or own actions", !/was reserved|is free again|the gift for| added | received Mountain/.test(ownerFeed));
+  check(
+    "and nothing about gifts or own actions",
+    !/was reserved|is free again|the gift for| added | received Mountain/.test(ownerFeed),
+  );
   const guestFeed = (await guest.get("/activity/")).text;
-  check("a guest reads about wishes and gifts", /olga-\d+ added Mountain bike/.test(guestFeed) && /joined the gift for Mountain bike/.test(guestFeed) && /olga-\d+ received Mountain bike/.test(guestFeed));
+  check(
+    "a guest reads about wishes and gifts",
+    /olga-\d+ added Mountain bike/.test(guestFeed) &&
+      /joined the gift for Mountain bike/.test(guestFeed) &&
+      /olga-\d+ received Mountain bike/.test(guestFeed),
+  );
   check("but not about own actions", !/gita-\d+ (joined|left) /.test(guestFeed));
   const quiet = new Client();
   await signIn(quiet, `quiet-${Date.now()}@example.test`);
   check("a newcomer is told what will show up", (await quiet.get("/activity/")).text.includes("Nothing here yet"));
   const gate3 = await new Client().get("/activity/");
-  check("the activity page needs sign-in", gate3.status === 302 && gate3.location?.includes("redirectTo=%2Factivity%2F"), gate3.location);
+  check(
+    "the activity page needs sign-in",
+    gate3.status === 302 && gate3.location?.includes("redirectTo=%2Factivity%2F"),
+    gate3.location,
+  );
 
   console.log("## removing and deleting what others have gifts on");
   const temp = new URL((await owner.act("/", { title: "Temp list" })).location, BASE).pathname;
   await owner.act(temp, { cmd: "addItem", name: "Telescope" });
   await owner.act(temp, { cmd: "addItem", name: "Binoculars" });
   await owner.act(temp, { cmd: "createLink" });
-  const tempJoin = new URL((await owner.get(temp)).text.match(/http:\/\/localhost:3996\/join\/[A-Za-z0-9_-]+/)[0]).pathname + "/";
+  const tempJoin =
+    new URL((await owner.get(temp)).text.match(/http:\/\/localhost:3996\/join\/[A-Za-z0-9_-]+/)[0]).pathname + "/";
   const rex = new Client();
   const rexEmail = `rex-${Date.now()}@example.test`;
   await signIn(rex, rexEmail);
   await rex.act(tempJoin, {}, "Join this list");
   const wishIds = async () => {
     const html = (await rex.get(temp)).text;
-    return [...new Set([...html.matchAll(/name="itemId"[^>]*value="([0-9a-f-]{36})"|value="([0-9a-f-]{36})"[^>]*name="itemId"/g)].map((m) => m[1] ?? m[2]))];
+    return [
+      ...new Set(
+        [...html.matchAll(/name="itemId"[^>]*value="([0-9a-f-]{36})"|value="([0-9a-f-]{36})"[^>]*name="itemId"/g)].map(
+          (m) => m[1] ?? m[2],
+        ),
+      ),
+    ];
   };
   const tempWishes = await wishIds(); // Telescope, Binoculars
   for (const id of tempWishes) await rex.act(temp, { cmd: "reserve", itemId: id });
 
   // editing: the Binoculars are reserved, the owner must not notice
   const binoculars = tempWishes[1];
-  const edit = (fields) => owner.act(temp, { cmd: "editItem", itemId: binoculars, name: "Binoculars", url: "", price: "", description: "", ...fields }, 'value="editItem"');
+  const edit = (fields) =>
+    owner.act(
+      temp,
+      { cmd: "editItem", itemId: binoculars, name: "Binoculars", url: "", price: "", description: "", ...fields },
+      'value="editItem"',
+    );
   const saved = await edit({ price: "80", url: "https://shop.example/bino", description: "8x42" });
-  check("editing a reserved wish just says it is saved", saved.status === 200 && saved.text.includes("Wish saved."), `${saved.status}`);
+  check(
+    "editing a reserved wish just says it is saved",
+    saved.status === 200 && saved.text.includes("Wish saved."),
+    `${saved.status}`,
+  );
   const afterEdit = (await owner.get(temp)).text;
-  check("the edit form is filled with the saved values", /data-saved="80\.00"/.test(afterEdit) && /<textarea[^>]*>8x42<\/textarea>/.test(afterEdit));
-  check("a member sees the new note and price", ((html) => html.includes("8x42") && html.includes("80.00"))((await rex.get(temp)).text));
-  check("and is told about the change", (await rex.get("/activity/")).text.includes("Binoculars was changed (name, price or link)"));
+  check(
+    "the edit form is filled with the saved values",
+    /data-saved="80\.00"/.test(afterEdit) && /<textarea[^>]*>8x42<\/textarea>/.test(afterEdit),
+  );
+  check(
+    "a member sees the new note and price",
+    ((html) => html.includes("8x42") && html.includes("80.00"))((await rex.get(temp)).text),
+  );
+  check(
+    "and is told about the change",
+    (await rex.get("/activity/")).text.includes("Binoculars was changed (name, price or link)"),
+  );
   check("a bad link is refused", (await edit({ url: "ftp://shop.example" })).text.includes("starting with https://"));
-  const relisted = await owner.act(temp, { cmd: "editList", title: "Temporary list", description: "for a while" }, 'value="editList"');
-  check("the list can be renamed", relisted.text.includes("List saved.") && (await rex.get(temp)).text.includes("Temporary list"));
+  const relisted = await owner.act(
+    temp,
+    { cmd: "editList", title: "Temporary list", description: "for a while" },
+    'value="editList"',
+  );
+  check(
+    "the list can be renamed",
+    relisted.text.includes("List saved.") && (await rex.get(temp)).text.includes("Temporary list"),
+  );
 
   const tempPage = (await owner.get(temp)).text;
   check("owner: deleteList asks first", confirmed(tempPage, "deleteList"));
   const telescope = tempPage.match(/Telescope[\s\S]*?name="itemId"[^>]*value="([0-9a-f-]{36})"/)?.[1];
   await owner.act(temp, { cmd: "removeItem", itemId: telescope });
-  check("a member is told that the reserved wish was removed", (await rex.get("/activity/")).text.includes("Telescope was removed from the list"));
+  check(
+    "a member is told that the reserved wish was removed",
+    (await rex.get("/activity/")).text.includes("Telescope was removed from the list"),
+  );
   const gone = await owner.act(temp, { cmd: "deleteList" });
   check("deleting a list goes home", gone.status === 302 && gone.location === "/", `${gone.status} ${gone.location}`);
-  check("the list is gone for everyone", (await rex.get(temp)).status === 404 && (await owner.get(temp)).status === 404);
-  check("a member finds it in the feed", (await rex.get("/activity/")).text.includes("together with your gift for Binoculars (your share: 100 %)"));
+  check(
+    "the list is gone for everyone",
+    (await rex.get(temp)).status === 404 && (await owner.get(temp)).status === 404,
+  );
+  check(
+    "a member finds it in the feed",
+    (await rex.get("/activity/")).text.includes("together with your gift for Binoculars (your share: 100 %)"),
+  );
   await sleep(500);
-  check("and in the mail", new RegExp(`to=${rexEmail} subject=Mochi: deleted “Temporary list”`).test(readFileSync(logPath, "utf8")));
+  check(
+    "and in the mail",
+    new RegExp(`to=${rexEmail} subject=Mochi: deleted “Temporary list”`).test(readFileSync(logPath, "utf8")),
+  );
   check("the owner's feed says nothing of it", !/Telescope|Binoculars/.test((await owner.get("/activity/")).text));
 
   console.log("## invitations by e-mail");
   const party = new URL((await owner.act("/", { title: "Party" })).location, BASE).pathname;
   const ivyEmail = `ivy-${Date.now()}@example.test`;
   const invited = await owner.act(party, { cmd: "invite", email: ivyEmail }, 'value="invite"');
-  check("inviting says it was sent", invited.status === 200 && invited.text.includes("Invitation sent."), `${invited.status}`);
+  check(
+    "inviting says it was sent",
+    invited.status === 200 && invited.text.includes("Invitation sent."),
+    `${invited.status}`,
+  );
   check("the pending invitation is listed", (await owner.get(party)).text.includes(ivyEmail));
   await sleep(300);
-  const inviteMail = readFileSync(logPath, "utf8").split("[mail:dev]").find((m) => m.includes(`to=${ivyEmail} `)) ?? "";
+  const inviteMail =
+    readFileSync(logPath, "utf8")
+      .split("[mail:dev]")
+      .find((m) => m.includes(`to=${ivyEmail} `)) ?? "";
   const invitePath = inviteMail.match(/http:\/\/localhost:3996(\/join\/[A-Za-z0-9_-]+\/)/)?.[1];
-  check("the mail names the list and links to it", inviteMail.includes("shared a wishlist with you: Party") && !!invitePath);
+  check(
+    "the mail names the list and links to it",
+    inviteMail.includes("shared a wishlist with you: Party") && !!invitePath,
+  );
   const anonInvite = await new Client().get(invitePath);
-  check("the invitation page asks for that address", anonInvite.status === 200 && anonInvite.text.includes("sent to one e-mail address"));
+  check(
+    "the invitation page asks for that address",
+    anonInvite.status === 200 && anonInvite.text.includes("sent to one e-mail address"),
+  );
   const wrong = await rex.act(invitePath, {}, "Join this list");
-  check("another account cannot accept it", wrong.text.includes("This account cannot accept the invitation"), `${wrong.status}`);
+  check(
+    "another account cannot accept it",
+    wrong.text.includes("This account cannot accept the invitation"),
+    `${wrong.status}`,
+  );
   const ivy = new Client();
   await signIn(ivy, ivyEmail);
   const ivyJoined = await ivy.act(invitePath, {}, "Join this list");
-  check("the invited address joins", ivyJoined.status === 302 && ivyJoined.location === party, `${ivyJoined.status} ${ivyJoined.location}`);
+  check(
+    "the invited address joins",
+    ivyJoined.status === 302 && ivyJoined.location === party,
+    `${ivyJoined.status} ${ivyJoined.location}`,
+  );
   const reopened = await ivy.get(invitePath);
-  check("the link then leads straight to the list", reopened.status === 302 && reopened.location === party, `${reopened.status} ${reopened.location}`);
-  check("the used link offers others a sign-in", (await new Client().get(invitePath)).text.includes("Already joined? Sign in"));
+  check(
+    "the link then leads straight to the list",
+    reopened.status === 302 && reopened.location === party,
+    `${reopened.status} ${reopened.location}`,
+  );
+  check(
+    "the used link offers others a sign-in",
+    (await new Client().get(invitePath)).text.includes("Already joined? Sign in"),
+  );
   check("the invitation is no longer pending", !(await owner.get(party)).text.includes("Withdraw the invitation"));
 
   const sideDoor = await owner.act(party, { cmd: "join", token: "x".repeat(43) }, 'value="invite"');
-  check("a token cannot be tried through the list page", sideDoor.text.includes("Unknown action."), `${sideDoor.status}`);
+  check(
+    "a token cannot be tried through the list page",
+    sideDoor.text.includes("Unknown action."),
+    `${sideDoor.status}`,
+  );
 
   console.log("## export and account deletion");
   const data = await rex.get("/account/export/");
-  check("the export is a JSON of my data", data.status === 200 && JSON.parse(data.text).profile.email === rexEmail && data.headers.get("content-disposition")?.includes("attachment"), `${data.status}`);
+  check(
+    "the export is a JSON of my data",
+    data.status === 200 &&
+      JSON.parse(data.text).profile.email === rexEmail &&
+      data.headers.get("content-disposition")?.includes("attachment"),
+    `${data.status}`,
+  );
   check("the export needs sign-in", (await new Client().get("/account/export/")).status === 302);
   const accountPage = (await rex.get("/account/")).text;
   check("deleteAccount asks first", confirmed(accountPage, "deleteAccount"));
   const erased = await rex.act("/account/", { cmd: "deleteAccount" }, 'value="deleteAccount"');
-  check("deleting the account goes home and signs out", erased.status === 302 && erased.location === "/" && ![...rex.jar.keys()].some((k) => k.includes("session_token")), `${erased.status} ${erased.location} ${[...rex.jar.keys()]}`);
+  check(
+    "deleting the account goes home and signs out",
+    erased.status === 302 && erased.location === "/" && ![...rex.jar.keys()].some((k) => k.includes("session_token")),
+    `${erased.status} ${erased.location} ${[...rex.jar.keys()]}`,
+  );
   check("and shows the public home page", (await rex.get("/")).text.includes("Get started"));
   const again2 = new Client();
   await signIn(again2, rexEmail);
-  check("the address can register anew, with nothing left", (await again2.get("/")).text.includes("Create your first list"));
+  check(
+    "the address can register anew, with nothing left",
+    (await again2.get("/")).text.includes("Create your first list"),
+  );
 
   console.log("## outsider, sign-out");
   const outsider = new Client();
   await signIn(outsider, `otto-${Date.now()}@example.test`);
   check("outsider gets 404 for the list", (await outsider.get(listPath)).status === 404);
   const home3 = (await owner.get("/")).text;
-  const soForm = home3.split("<form").slice(1).find((f) => f.slice(0, f.indexOf("</form>")).includes("Sign out"));
+  const soForm = home3
+    .split("<form")
+    .slice(1)
+    .find((f) => f.slice(0, f.indexOf("</form>")).includes("Sign out"));
   const so = await owner.req(`/?qaction=${soForm.match(/qaction=([A-Za-z0-9_-]+)/)[1]}`, { form: {} });
   console.log("    sign-out Set-Cookie:", JSON.stringify(owner.lastSetCookies));
-  check("sign-out clears ALL three Better Auth cookies", owner.lastSetCookies.length === 3 && owner.lastSetCookies.every((c) => /Max-Age=0/i.test(c)), JSON.stringify(owner.lastSetCookies));
-  check("sign-out redirects home and clears the session", so.status === 302 && ![...owner.jar.keys()].some((k) => k.includes("session_token")), JSON.stringify([so.status, so.location, [...owner.jar.keys()]]));
+  check(
+    "sign-out clears ALL three Better Auth cookies",
+    owner.lastSetCookies.length === 3 && owner.lastSetCookies.every((c) => /Max-Age=0/i.test(c)),
+    JSON.stringify(owner.lastSetCookies),
+  );
+  check(
+    "sign-out redirects home and clears the session",
+    so.status === 302 && ![...owner.jar.keys()].some((k) => k.includes("session_token")),
+    JSON.stringify([so.status, so.location, [...owner.jar.keys()]]),
+  );
   check("after sign-out the list needs login again", (await owner.get(listPath)).status === 302);
 
   console.log("## the login form cannot be used as an e-mail bomb");
@@ -451,15 +778,24 @@ try {
   const usedLink = sentLinks().at(-1);
   await late.req(usedLink);
   const again = await new Client().req(usedLink);
-  check("a used link leads back to the sign-in page", again.status === 302 && again.location?.includes("/login/"), again.location);
-  const failedPage = (await new Client().get(new URL(again.location, BASE).pathname + new URL(again.location, BASE).search)).text;
+  check(
+    "a used link leads back to the sign-in page",
+    again.status === 302 && again.location?.includes("/login/"),
+    again.location,
+  );
+  const failedPage = (
+    await new Client().get(new URL(again.location, BASE).pathname + new URL(again.location, BASE).search)
+  ).text;
   check("which says what happened", failedPage.includes("Sign-in did not work"));
 
   console.log("## made-up client addresses");
   const liar = new Client();
   const statuses = [];
   for (let i = 0; i < 9; i++) {
-    const r = await liar.req("/api/auth/sign-in/magic-link", { json: { email: `liar-${Date.now()}-${i}@example.test` }, headers: { "x-forwarded-for": `192.0.2.${i}` } });
+    const r = await liar.req("/api/auth/sign-in/magic-link", {
+      json: { email: `liar-${Date.now()}-${i}@example.test` },
+      headers: { "x-forwarded-for": `192.0.2.${i}` },
+    });
     statuses.push(r.status);
   }
   check("a made-up x-forwarded-for does not escape the limit", statuses.includes(429), JSON.stringify(statuses));
@@ -468,17 +804,37 @@ try {
   const prober = new Client();
   const probes = [];
   for (let i = 0; i < 31; i++) probes.push((await prober.get("/join/not-a-token/")).status);
-  check("30 lookups a minute are answered, the next one is not", probes.slice(0, 30).every((s) => s === 404) && probes[30] === 429, probes.join());
+  check(
+    "30 lookups a minute are answered, the next one is not",
+    probes.slice(0, 30).every((s) => s === 404) && probes[30] === 429,
+    probes.join(),
+  );
   const refused = await prober.get(joinPath);
-  check("a good link is refused too, with a time to wait", refused.status === 429 && refused.headers.get("retry-after") === "60" && !refused.text.includes("Mountain bike"), `${refused.status}`);
+  check(
+    "a good link is refused too, with a time to wait",
+    refused.status === 429 && refused.headers.get("retry-after") === "60" && !refused.text.includes("Mountain bike"),
+    `${refused.status}`,
+  );
   check("another visitor is not affected", (await new Client().get(joinPath)).status === 200);
 
   console.log("## server log");
   await sleep(300);
   const logText = readFileSync(logPath, "utf8");
-  const requestLines = logText.split("\n").filter((l) => l.startsWith("{")).join("\n");
-  check("request log has no share or sign-in token", requestLines.includes("/join/***") && !requestLines.includes(joinPath.split("/")[2]) && !requestLines.includes("token="));
-  check("no unhandled errors in the server log", !/QWIK ERROR|"level":50|Error:/.test(logText), (logText.match(/.*(QWIK ERROR|"level":50|Error:).*/g) ?? []).slice(0, 3).join("\n"));
+  const requestLines = logText
+    .split("\n")
+    .filter((l) => l.startsWith("{"))
+    .join("\n");
+  check(
+    "request log has no share or sign-in token",
+    requestLines.includes("/join/***") &&
+      !requestLines.includes(joinPath.split("/")[2]) &&
+      !requestLines.includes("token="),
+  );
+  check(
+    "no unhandled errors in the server log",
+    !/QWIK ERROR|"level":50|Error:/.test(logText),
+    (logText.match(/.*(QWIK ERROR|"level":50|Error:).*/g) ?? []).slice(0, 3).join("\n"),
+  );
   console.log("## production dependencies");
   // a production install has no devDependencies: what the server imports must be declared
   const declared = Object.keys(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).dependencies);
@@ -486,8 +842,52 @@ try {
   const imported = built.flatMap((f) =>
     [...readFileSync(join(ROOT, f), "utf8").matchAll(/(?:from|import)\s*\(?\s*"([^"./][^"\n]*)"/g)].map((m) => m[1]),
   );
-  const missing = imported.filter((i) => !i.startsWith("node:") && !declared.some((d) => i === d || i.startsWith(`${d}/`)));
-  check("the server build imports only production dependencies", imported.length > 0 && missing.length === 0, [...new Set(missing)].join(", "));
+  const missing = imported.filter(
+    (i) => !i.startsWith("node:") && !declared.some((d) => i === d || i.startsWith(`${d}/`)),
+  );
+  check(
+    "the server build imports only production dependencies",
+    imported.length > 0 && missing.length === 0,
+    [...new Set(missing)].join(", "),
+  );
+
+  console.log("## configuration");
+  const unset = spawnSync("node", ["server/entry.fastify.js"], {
+    cwd: ROOT,
+    env: { ...env, PORT: "3998", DATABASE_URL: "" },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  check(
+    "without a required variable the server does not start and names it",
+    unset.status === 1 && unset.stderr.includes("DATABASE_URL"),
+    JSON.stringify({ status: unset.status, stderr: unset.stderr.slice(0, 200) }),
+  );
+
+  console.log("## shutdown");
+  // what a container gets on every deployment. A request is still being received when the signal
+  // arrives, on a connection the client then keeps open, as a proxy does.
+  const body = JSON.stringify({ email: "late@example.test", callbackURL: "/" });
+  const socket = connect(PORT, "127.0.0.1");
+  let answer = "";
+  socket.on("data", (data) => (answer += data));
+  socket.write(
+    `POST /api/auth/sign-in/magic-link HTTP/1.1\r\nHost: localhost:${PORT}\r\nOrigin: ${BASE}\r\n` +
+      `X-Test-Ip: 10.9.9.9\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n` +
+      body.slice(0, 5),
+  );
+  await sleep(300);
+  const exited = new Promise((r) => server.once("exit", (code, signal) => r({ code, signal })));
+  server.kill("SIGTERM");
+  await sleep(300);
+  socket.write(body.slice(5));
+  const end = await Promise.race([exited, sleep(5000).then(() => ({ code: "still running" }))]);
+  check(
+    "SIGTERM lets a running request finish and the server then exits by itself",
+    end.code === 0 && answer.startsWith("HTTP/1.1 200"),
+    JSON.stringify({ ...end, answer: answer.slice(0, 40) }),
+  );
+  socket.destroy();
 } catch (e) {
   fail++;
   console.log("SCRIPT ERROR", e);

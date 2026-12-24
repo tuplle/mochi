@@ -21,7 +21,7 @@ services:
     volumes:
       # PostgreSQL 18+ images keep PGDATA under /var/lib/postgresql/<major>/docker.
       - mochi-pgdata:/var/lib/postgresql
-      # `:Z` relabels the mount for SELinux (Fedora).
+      # `:Z` relabels the mount on SELinux hosts.
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro,Z
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U mochi_admin -d postgres"]

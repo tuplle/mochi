@@ -10,7 +10,7 @@ export function WishIcon({ icon, class: extra = "" }: { icon: string | null; cla
   return (
     <span
       aria-hidden="true"
-      class={`grid size-10 shrink-0 place-items-center rounded-box [&>svg]:size-5 ${tone} ${extra}`}
+      class={`rounded-box grid size-10 shrink-0 place-items-center [&>svg]:size-5 ${tone} ${extra}`}
       dangerouslySetInnerHTML={WISH_ICONS[key].svg}
     />
   );

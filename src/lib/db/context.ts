@@ -39,5 +39,7 @@ export async function withUserContext<T>(db: Db, userId: string | null, fn: (tx:
 function withoutValues(error: unknown): unknown {
   const { query, cause } = error as { query?: string; cause?: { code?: string; message?: string } };
   if (!query) return error;
-  return new Error(`database query failed: ${query}`, { cause: Object.assign(new Error(cause?.message), { code: cause?.code }) });
+  return new Error(`database query failed: ${query}`, {
+    cause: Object.assign(new Error(cause?.message), { code: cause?.code }),
+  });
 }

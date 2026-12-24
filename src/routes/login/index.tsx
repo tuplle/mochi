@@ -1,5 +1,5 @@
 import { component$ } from "@qwik.dev/core";
-import { Form, routeAction$, routeLoader$, useLocation, type DocumentHead } from "@qwik.dev/router";
+import { Form, Link, routeAction$, routeLoader$, useLocation, type DocumentHead } from "@qwik.dev/router";
 import { callAuth } from "~/lib/auth";
 import { getAuth } from "~/lib/auth.server";
 import { loginUrl, safeRedirectPath } from "~/lib/redirect";
@@ -21,11 +21,18 @@ export const useLoginOptions = routeLoader$((ev) => {
 
 export const useMagicLink = routeAction$(async (data, ev) => {
   const email = typeof data.email === "string" ? data.email.trim() : "";
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false as const, message: "Enter a valid e-mail address." };
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+    return { ok: false as const, message: "Enter a valid e-mail address." };
   const redirectTo = safeRedirectPath(data.redirectTo);
   try {
     // through the handler, so the rate limiter applies (see callAuth)
-    const res = await callAuth(getAuth(ev.env), baseURL(ev), "/api/auth/sign-in/magic-link", { email, callbackURL: redirectTo, errorCallbackURL: loginUrl(redirectTo) }, ev.clientConn.ip ?? "");
+    const res = await callAuth(
+      getAuth(ev.env),
+      baseURL(ev),
+      "/api/auth/sign-in/magic-link",
+      { email, callbackURL: redirectTo, errorCallbackURL: loginUrl(redirectTo) },
+      ev.clientConn.ip ?? "",
+    );
     if (res.status === 429) return { ok: false as const, message: "Too many requests. Try again in a minute." };
     if (!res.ok) return { ok: false as const, message: "We could not send the link. Try again in a minute." };
   } catch (error) {
@@ -61,7 +68,7 @@ export default component$(() => {
   const loc = useLocation();
 
   return (
-    <div class="card mx-auto max-w-md bg-base-100 shadow-sm">
+    <div class="card bg-base-100 mx-auto max-w-md shadow-sm">
       <div class="card-body gap-4">
         <h1 class="card-title text-2xl">Sign in</h1>
         <p class="text-sm opacity-70">
@@ -111,6 +118,13 @@ export default component$(() => {
             <span>{social.value.message}</span>
           </div>
         )}
+
+        <p class="text-xs opacity-70">
+          How Mochi handles your data:{" "}
+          <Link href="/privacy/" class="link">
+            Privacy
+          </Link>
+        </p>
       </div>
     </div>
   );
