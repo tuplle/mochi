@@ -1,12 +1,16 @@
 import { component$ } from "@qwik.dev/core";
 import { Form, Link, routeAction$, routeLoader$, type DocumentHead } from "@qwik.dev/router";
+import { EventDateField } from "~/components/event-date";
 import { NameForm } from "~/components/name-form";
+import { OpenLink } from "~/components/open-link";
 import { Toast } from "~/components/toast";
 import { displayNameFromEmail } from "~/lib/auth";
 import { runCommand } from "~/lib/commands";
 import { getDb } from "~/lib/db/server";
 import { closeNameCard, currentSession, currentUserId, nameCardClosed } from "~/lib/session";
+import { invitePath } from "~/lib/redirect";
 import { listMyLists } from "~/lib/services/wishlist";
+import { socialMeta } from "~/lib/social";
 import { useRename } from "./layout";
 
 export const useMyLists = routeLoader$(async (ev) => {
@@ -21,6 +25,13 @@ export const useCreateList = routeAction$(async (data, ev) => {
   const result = await runCommand(getDb(ev.env), userId, { ...data, cmd: "createList" });
   if (result.ok && result.redirectTo) throw ev.redirect(302, result.redirectTo);
   return result;
+});
+
+/** Only finds the way to the invitation page, which has the rate limit; the token is not looked up here. */
+export const useOpenLink = routeAction$((data, ev) => {
+  const path = invitePath(data.link, ev.url.origin);
+  if (path) throw ev.redirect(302, path);
+  return ev.fail(400, {});
 });
 
 /** The name to suggest changing while it is still the one made up from the e-mail address, else `null`. */
@@ -42,6 +53,7 @@ export default component$(() => {
   const nameCard = useNameCard();
   const closeCard = useCloseNameCard();
   const rename = useRename();
+  const openLink = useOpenLink();
 
   if (!lists.value) {
     return (
@@ -55,6 +67,9 @@ export default component$(() => {
             <Link href="/login/" class="btn btn-primary">
               Get started
             </Link>
+            <div class="pt-8">
+              <OpenLink open={openLink} />
+            </div>
           </div>
         </div>
       </div>
@@ -70,6 +85,7 @@ export default component$(() => {
         <span class="label">Title</span>
         <input type="text" name="title" required maxLength={120} placeholder="Birthday 2027" />
       </label>
+      <EventDateField />
       <button class="btn btn-primary">Create list</button>
       {create.value && !create.value.ok && (
         <div role="alert" class="alert alert-error">
@@ -143,11 +159,16 @@ export default component$(() => {
           )}
         </>
       )}
+      <OpenLink open={openLink} />
     </div>
   );
 });
 
-export const head: DocumentHead = {
+export const head: DocumentHead = ({ url }) => ({
   title: "Mochi",
-  meta: [{ name: "description", content: "Wishlists without spoilers." }],
-};
+  meta: socialMeta(
+    url.origin,
+    "Mochi: wishlists without spoilers",
+    "Share a wishlist with your family. They reserve gifts and split the cost, and you never see what is taken.",
+  ),
+});

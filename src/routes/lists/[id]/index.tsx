@@ -1,9 +1,14 @@
 import { component$ } from "@qwik.dev/core";
 import { Form, Link, routeAction$, routeLoader$, useLocation, type DocumentHead } from "@qwik.dev/router";
+import { Celebration } from "~/components/celebration";
 import { ConfirmAction } from "~/components/confirm-action";
 import { EditDialog } from "~/components/edit-dialog";
+import { EventDate, EventDateField } from "~/components/event-date";
+import { PriorityBadge } from "~/components/priority";
+import { QrCode } from "~/components/qr-code";
 import { Toast } from "~/components/toast";
 import { WishFields } from "~/components/wish-fields";
+import { WishIcon } from "~/components/wish-icon";
 import { mailPendingNotices } from "~/lib/auth.server";
 import { runCommand } from "~/lib/commands";
 import { getDb } from "~/lib/db/server";
@@ -74,6 +79,7 @@ export default component$(() => {
     <div class="flex flex-col gap-4">
       {owner ? <OwnerView view={owner} command={command} origin={loc.url.origin} /> : <GuestView view={guest!} command={command} />}
       <Toast command={command} />
+      {owner && <Celebration command={command} />}
     </div>
   );
 });
@@ -90,6 +96,7 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
       <div class="flex items-start justify-between gap-2">
         <div class="min-w-0">
           <h1 class="break-words text-2xl font-bold">{view.list.title}</h1>
+          <EventDate date={view.list.eventDate} />
           {view.list.description && <p class="whitespace-pre-line break-words opacity-70">{view.list.description}</p>}
         </div>
         <EditDialog command={command} cmd="editList" label="Edit list" title="Edit list">
@@ -105,6 +112,7 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
             value={view.list.title}
             data-saved={view.list.title}
           />
+          <EventDateField saved={view.list.eventDate} />
           <textarea
             class="textarea w-full sm:col-span-2"
             name="description"
@@ -120,7 +128,15 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
       <section class="card bg-base-100 shadow-sm">
         <div class="card-body gap-3">
           <h2 class="card-title">Add a wish</h2>
-          <Form action={command} class="grid gap-3 sm:grid-cols-2" spaReset>
+          <Form
+            action={command}
+            class="grid gap-3 sm:grid-cols-2"
+            spaReset
+            // reset() leaves radios drawn in the browser unchecked: Qwik sets `checked`, not the default
+            onSubmitCompleted$={(_, form) => {
+              for (const radio of form.querySelectorAll<HTMLInputElement>("[data-default]")) radio.checked = true;
+            }}
+          >
             <input type="hidden" name="cmd" value="addItem" />
             <WishFields />
             <button class="btn btn-primary sm:col-span-2">Add to list</button>
@@ -137,6 +153,7 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
         <ul class="list rounded-box bg-base-100 shadow-sm">
           {view.items.map((item) => (
             <li key={item.id} class="list-row items-center">
+              <WishIcon icon={item.icon} />
               <div class="list-col-grow">
                 <div class="font-medium">
                   {item.url ? (
@@ -147,6 +164,7 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
                     item.name
                   )}
                 </div>
+                <PriorityBadge priority={item.priority} />
                 {item.price && <div class="text-sm opacity-70">€{item.price}</div>}
                 {item.description && <div class="whitespace-pre-line break-words text-sm opacity-70">{item.description}</div>}
               </div>
@@ -206,6 +224,7 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
                   aria-label="Share link"
                   onFocus$={(_, el) => el.select()}
                 />
+                <QrCode id={`qr-${l.id}`} url={`${origin}/join/${l.token}`} />
                 <ConfirmAction
                   command={command}
                   cmd="revokeLink"
@@ -295,6 +314,7 @@ const OwnerView = component$<{ view: OwnerListView; command: CommandAction; orig
             <ul class="list">
               {view.received.map((r) => (
                 <li key={r.id} class="list-row">
+                  <WishIcon icon={r.icon} />
                   <div>
                     <div class="font-medium">{r.name}</div>
                     {r.clearedAt && <div class="text-xs opacity-60">{r.clearedAt.slice(0, 10)}</div>}
@@ -332,6 +352,7 @@ const GuestView = component$<{ view: GuestListView; command: CommandAction }>(({
       <div>
         <h1 class="text-2xl font-bold">{view.list.title}</h1>
         <p class="opacity-70">{view.list.ownerName ? `${view.list.ownerName}'s list` : "Shared with you"}</p>
+        <EventDate date={view.list.eventDate} />
         {view.list.description && <p class="whitespace-pre-line break-words text-sm opacity-70">{view.list.description}</p>}
       </div>
 
@@ -388,9 +409,10 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
   return (
     <li class="card bg-base-100 shadow-sm">
       <div class="card-body gap-3">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <div class="font-medium">
+        <div class="flex items-center gap-3">
+          <WishIcon icon={item.icon} />
+          <div class="min-w-0 flex-1">
+            <div class="font-medium break-words">
               {item.url ? (
                 <a class="link" href={item.url} target="_blank" rel="noopener noreferrer nofollow">
                   {item.name}
@@ -399,6 +421,7 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
                 item.name
               )}
             </div>
+            <PriorityBadge priority={item.priority} />
             {item.price && <div class="text-sm opacity-70">€{item.price}</div>}
             {item.description && <div class="whitespace-pre-line break-words text-sm opacity-70">{item.description}</div>}
           </div>

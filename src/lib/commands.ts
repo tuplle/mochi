@@ -22,9 +22,12 @@ import {
   updateItem,
   updateList,
   type Mailing,
+  type ReceivedGift,
 } from "./services/wishlist";
 
-export type CommandResult = { ok: true; message?: string; redirectTo?: string } | { ok: false; message: string };
+export type CommandResult =
+  | { ok: true; message?: string; redirectTo?: string; received?: ReceivedGift }
+  | { ok: false; message: string };
 
 type Form = Record<string, unknown>;
 const text = (form: Form, key: string) => (typeof form[key] === "string" ? (form[key] as string) : "");
@@ -44,7 +47,11 @@ export async function runCommand(db: Db, userId: string, form: Form, mailing?: M
   try {
     switch (cmd) {
       case "createList": {
-        const id = await createList(db, userId, { title: form.title, description: form.description });
+        const id = await createList(db, userId, {
+          title: form.title,
+          description: form.description,
+          eventDate: form.eventDate,
+        });
         return { ok: true, redirectTo: `/lists/${id}/` };
       }
       // ---- owner ----
@@ -52,7 +59,11 @@ export async function runCommand(db: Db, userId: string, form: Form, mailing?: M
         await deleteList(db, userId, text(form, "listId"));
         return { ok: true, redirectTo: "/" };
       case "editList":
-        await updateList(db, userId, text(form, "listId"), { title: form.title, description: form.description });
+        await updateList(db, userId, text(form, "listId"), {
+          title: form.title,
+          description: form.description,
+          eventDate: form.eventDate,
+        });
         return { ok: true, message: "List saved." };
       case "editItem":
         await updateItem(db, userId, text(form, "itemId"), form);
@@ -64,8 +75,11 @@ export async function runCommand(db: Db, userId: string, form: Form, mailing?: M
         await removeItem(db, userId, text(form, "itemId"));
         return { ok: true, message: "Wish removed." };
       case "receive":
-        await markItemReceived(db, userId, text(form, "itemId"));
-        return { ok: true, message: "Marked as received." };
+        return {
+          ok: true,
+          message: "Marked as received.",
+          received: await markItemReceived(db, userId, text(form, "itemId")),
+        };
       case "createLink":
         await createShareLink(db, userId, text(form, "listId"));
         return { ok: true };

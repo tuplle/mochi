@@ -1,11 +1,16 @@
+import { PriorityField } from "./priority";
+import { WishIcon } from "./wish-icon";
+import { cleanIcon, WISH_ICON_KEYS, WISH_ICONS } from "~/lib/wish-icons";
+
 /** The inputs of a wish, the same for adding and editing. A plain function, not a component. */
 export function WishFields({
   item,
 }: {
-  item?: { name: string; url: string | null; price: string | null; description: string | null };
+  item?: { name: string; icon: string | null; priority: number | null; url: string | null; price: string | null; description: string | null };
 }) {
   // see EditDialog for `data-saved`
   const saved = (value: string | null | undefined) => (item ? { value: value ?? "", "data-saved": value ?? "" } : {});
+  const icon = cleanIcon(item?.icon) ?? "gift";
   return (
     <>
       <label class="input w-full sm:col-span-2">
@@ -53,6 +58,28 @@ export function WishFields({
         placeholder="Note: size, colour, alternatives"
         {...saved(item?.description)}
       />
+      <PriorityField saved={item ? item.priority : undefined} />
+      <fieldset class="min-w-0 sm:col-span-2">
+        <legend class="pb-1 text-sm opacity-70">Icon</legend>
+        <div class="flex flex-wrap gap-1">
+          {WISH_ICON_KEYS.map((key) => (
+            <label key={key} class="cursor-pointer" title={WISH_ICONS[key].label}>
+              <input
+                type="radio"
+                name="icon"
+                value={key}
+                class="peer sr-only"
+                aria-label={WISH_ICONS[key].label}
+                checked={key === icon}
+                // on the saved one only: checking it again unchecks the others
+                data-saved={item && key === icon ? key : undefined}
+                data-default={!item && key === icon ? "" : undefined}
+              />
+              <WishIcon icon={key} class="peer-checked:ring-2 peer-checked:ring-neutral forced-colors:peer-checked:border-4 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary" />
+            </label>
+          ))}
+        </div>
+      </fieldset>
     </>
   );
 }

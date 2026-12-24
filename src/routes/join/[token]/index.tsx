@@ -2,6 +2,10 @@ import { component$ } from "@qwik.dev/core";
 import { Form, Link, routeAction$, routeLoader$, type DocumentHead, type RequestHandler } from "@qwik.dev/router";
 import { getDb } from "~/lib/db/server";
 import { rateLimiter } from "~/lib/rate-limit";
+import { EventDate } from "~/components/event-date";
+import { PriorityBadge } from "~/components/priority";
+import { WishIcon } from "~/components/wish-icon";
+import { socialMeta } from "~/lib/social";
 import { loginUrl } from "~/lib/redirect";
 import { currentUserId } from "~/lib/session";
 import { UserError, acceptShare, joinedListByToken, publicListByToken } from "~/lib/services/wishlist";
@@ -78,6 +82,7 @@ export default component$(() => {
       <div>
         <h1 class="text-2xl font-bold">{list.title}</h1>
         <p class="opacity-70">{list.ownerName}'s wishlist</p>
+        <EventDate date={list.eventDate} />
         {list.description && <p class="whitespace-pre-line break-words text-sm opacity-70">{list.description}</p>}
       </div>
 
@@ -87,6 +92,7 @@ export default component$(() => {
         <ul class="list rounded-box bg-base-100 shadow-sm">
           {list.items.map((item) => (
             <li key={item.id} class="list-row">
+              <WishIcon icon={item.icon} />
               <div>
                 <div class="font-medium">
                   {item.url ? (
@@ -97,6 +103,7 @@ export default component$(() => {
                     item.name
                   )}
                 </div>
+                <PriorityBadge priority={item.priority} />
                 {item.price && <div class="text-sm opacity-70">€{item.price}</div>}
                 {item.description && <div class="whitespace-pre-line break-words text-sm opacity-70">{item.description}</div>}
               </div>
@@ -137,4 +144,10 @@ export default component$(() => {
   );
 });
 
-export const head: DocumentHead = { title: "Shared wishlist · Mochi" };
+export const head: DocumentHead = ({ url }) => ({
+  title: "Shared wishlist · Mochi",
+  meta: [
+    { name: "robots", content: "noindex" },
+    ...socialMeta(url.origin, "A wishlist was shared with you", "See the wishes, then reserve a gift or split one with the others."),
+  ],
+});

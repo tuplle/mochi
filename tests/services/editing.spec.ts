@@ -186,7 +186,7 @@ describe("editing a list", () => {
     const hal = await person("Hal");
     const { owner, listId } = await family("Old title", hal);
     await updateList(db, owner, listId, { title: " New title ", description: "for May" });
-    const list = { id: listId, title: "New title", description: "for May" };
+    const list = { id: listId, title: "New title", description: "for May", eventDate: null };
     expect((await ownerListView(db, owner, listId))!.list).toEqual(list);
     expect((await guestListView(db, hal, listId))!.list).toMatchObject(list);
     expect(await failure(updateList(db, owner, listId, { title: "  " }))).toBe("Give the list a title.");

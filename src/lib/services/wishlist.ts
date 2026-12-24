@@ -12,6 +12,7 @@ import { sql } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { withUserContext } from "../db/context";
 import type { MailSender } from "../mail";
+import { cleanIcon } from "../wish-icons";
 
 type Row = Record<string, unknown>;
 export const rows = <T extends Row>(res: { rows: unknown[] }) => res.rows as T[];
@@ -77,6 +78,17 @@ export function cleanUrl(value: unknown): string | null {
   }
 }
 
+/** A calendar day as `YYYY-MM-DD`, what a date input sends. */
+export function cleanDay(value: unknown): string | null {
+  const text = cleanText(value, 20);
+  if (!text) return null;
+  const day = /^(19|20|21)\d\d-\d\d-\d\d$/.test(text) ? new Date(`${text}T00:00:00Z`) : null;
+  // the round trip refuses days that do not exist, such as 30 February
+  if (!day || Number.isNaN(day.getTime()) || !day.toISOString().startsWith(text))
+    throw new UserError("Write the date as a day in the calendar, for example 2027-06-12.");
+  return text;
+}
+
 export function cleanPrice(value: unknown): string | null {
   const text = cleanText(value, 20)?.replace(",", ".");
   if (!text || !/^\d{1,8}(\.\d{1,2})?$/.test(text)) return null;
@@ -111,25 +123,31 @@ export async function listMyLists(db: Db, userId: string): Promise<ListSummary[]
   );
 }
 
-function listFields(input: { title: unknown; description?: unknown }) {
+interface ListInput {
+  title: unknown;
+  description?: unknown;
+  eventDate?: unknown;
+}
+
+function listFields(input: ListInput) {
   const title = cleanText(input.title, 120);
   if (!title) throw new UserError("Give the list a title.");
-  return { title, description: cleanText(input.description, 1000) };
+  return { title, description: cleanText(input.description, 1000), eventDate: cleanDay(input.eventDate) };
 }
 
 export async function createList(
   db: Db,
   userId: string,
-  input: { title: unknown; description?: unknown },
+  input: ListInput,
 ): Promise<string> {
-  const { title, description } = listFields(input);
+  const { title, description, eventDate } = listFields(input);
   return withUserContext(
     db,
     userId,
     async (tx) =>
       rows<{ id: string }>(
-        await tx.execute(sql`insert into lists (owner_id, title, description)
-                           values (${userId}, ${title}, ${description}) returning id`),
+        await tx.execute(sql`insert into lists (owner_id, title, description, event_date)
+                           values (${userId}, ${title}, ${description}, ${eventDate}) returning id`),
       )[0].id,
   ).catch(translate);
 }
@@ -151,6 +169,8 @@ export async function listRole(db: Db, userId: string, listId: string): Promise<
 export interface OwnerItem {
   id: string;
   name: string;
+  icon: string | null;
+  priority: number | null;
   description: string | null;
   url: string | null;
   price: string | null;
@@ -158,6 +178,7 @@ export interface OwnerItem {
 export interface ReceivedItem {
   id: string;
   name: string;
+  icon: string | null;
   clearedAt: string | null;
   contributors: string[];
 }
@@ -172,7 +193,7 @@ export interface Person {
   name: string;
 }
 export interface OwnerListView {
-  list: { id: string; title: string; description: string | null };
+  list: { id: string; title: string; description: string | null; eventDate: string | null };
   items: OwnerItem[];
   received: ReceivedItem[];
   links: ShareLink[];
@@ -184,8 +205,10 @@ export interface OwnerListView {
 
 export async function ownerListView(db: Db, userId: string, listId: string): Promise<OwnerListView | null> {
   return withUserContext(db, userId, async (tx) => {
-    const list = rows<{ id: string; title: string; description: string | null }>(
-      await tx.execute(sql`select id, title, description from lists where id = ${listId} and owner_id = ${userId}`),
+    const list = rows<{ id: string; title: string; description: string | null; eventDate: string | null }>(
+      await tx.execute(
+        sql`select id, title, description, event_date::text as "eventDate" from lists where id = ${listId} and owner_id = ${userId}`,
+      ),
     )[0];
     if (!list) return null;
 
@@ -195,17 +218,19 @@ export async function ownerListView(db: Db, userId: string, listId: string): Pro
       description: string | null;
       url: string | null;
       price: string | null;
+      icon: string | null;
+      priority: number | null;
     }>(
       await tx.execute(sql`
-        select id, name, description, url, price::text as price
+        select id, name, description, url, price::text as price, icon, priority
         from list_items where list_id = ${listId} and not is_cleared
-        order by created_at, id`),
+        order by priority desc nulls last, created_at, id`),
     );
 
     // Received gifts: the contributor names come from the owner-safe event written by mark_item_received().
-    const received = rows<{ id: string; name: string; cleared_at: string | null; contributors: unknown }>(
+    const received = rows<{ id: string; name: string; icon: string | null; cleared_at: string | null; contributors: unknown }>(
       await tx.execute(sql`
-        select i.id, i.name, i.cleared_at::text as cleared_at,
+        select i.id, i.name, i.icon, i.cleared_at::text as cleared_at,
                (select e.metadata -> 'contributors' from activity_events e
                  where e.item_id = i.id and e.event_type = 'item_received' order by e.created_at desc, e.id limit 1) as contributors
         from list_items i where i.list_id = ${listId} and i.is_cleared
@@ -213,6 +238,7 @@ export async function ownerListView(db: Db, userId: string, listId: string): Pro
     ).map((r) => ({
       id: r.id,
       name: r.name,
+      icon: r.icon,
       clearedAt: r.cleared_at,
       contributors: Array.isArray(r.contributors) ? (r.contributors as string[]) : [],
     }));
@@ -243,7 +269,7 @@ export async function ownerListView(db: Db, userId: string, listId: string): Pro
     return {
       list,
       people,
-      items: items.map((r) => ({ id: r.id, name: r.name, description: r.description, url: r.url, price: r.price })),
+      items: items.map((r) => ({ id: r.id, name: r.name, icon: r.icon, priority: r.priority, description: r.description, url: r.url, price: r.price })),
       received,
       links,
       invitations,
@@ -263,32 +289,35 @@ export async function updateList(
   db: Db,
   userId: string,
   listId: string,
-  input: { title: unknown; description?: unknown },
+  input: ListInput,
 ): Promise<void> {
-  const { title, description } = listFields(input);
+  const { title, description, eventDate } = listFields(input);
   const changed = await withUserContext(db, userId, async (tx) =>
     rows(
-      await tx.execute(sql`update lists set title = ${title}, description = ${description}, updated_at = now()
+      await tx.execute(sql`update lists set title = ${title}, description = ${description}, event_date = ${eventDate}, updated_at = now()
                            where id = ${listId} returning id`),
     ),
   ).catch(translate);
   if (changed.length === 0) throw new UserError("That is no longer there.");
 }
 
+/** 1 "really want it", 2 "dream wish"; anything else is "nice to have", stored as `null`. */
+const cleanPriority = (value: unknown): 1 | 2 | null => (value === "1" ? 1 : value === "2" ? 2 : null);
+
 function itemFields(input: Record<string, unknown>) {
   const name = cleanText(input.name, 160);
   if (!name) throw new UserError("Give the item a name.");
   const price = cleanPrice(input.price);
   if (!price && cleanText(input.price, 20)) throw new UserError("Write the price as a number, for example 89.90.");
-  return { name, price, url: cleanUrl(input.url), description: cleanText(input.description, 1000) };
+  return { name, price, url: cleanUrl(input.url), description: cleanText(input.description, 1000), icon: cleanIcon(input.icon), priority: cleanPriority(input.priority) };
 }
 
 export async function addItem(db: Db, userId: string, listId: string, input: Record<string, unknown>): Promise<void> {
-  const { name, description, url, price } = itemFields(input);
+  const { name, description, url, price, icon, priority } = itemFields(input);
   await withUserContext(db, userId, (tx) =>
     tx.execute(sql`
-      insert into list_items (list_id, name, description, url, price)
-      values (${listId}, ${name}, ${description}, ${url}, ${price})`),
+      insert into list_items (list_id, name, description, url, price, icon, priority)
+      values (${listId}, ${name}, ${description}, ${url}, ${price}, ${icon}, ${priority})`),
   ).catch(translate);
 }
 
@@ -302,14 +331,14 @@ export async function updateItem(
   itemId: string,
   input: Record<string, unknown>,
 ): Promise<void> {
-  const { name, description, url, price } = itemFields(input);
+  const { name, description, url, price, icon, priority } = itemFields(input);
   // dropping it silently, as on adding, would wipe the saved link
   if (!url && cleanText(input.url, 1)) throw new UserError("Write the link as a full address, starting with https://.");
   const changed = await withUserContext(db, userId, async (tx) =>
     rows(
       await tx.execute(sql`
         update list_items
-        set name = ${name}, description = ${description}, url = ${url}, price = ${price}, updated_at = now()
+        set name = ${name}, description = ${description}, url = ${url}, price = ${price}, icon = ${icon}, priority = ${priority}, updated_at = now()
         where id = ${itemId} returning id`),
     ),
   ).catch(translate);
@@ -325,8 +354,28 @@ export async function removeItem(db: Db, userId: string, itemId: string): Promis
   if (removed.length === 0) throw new UserError("That is no longer there.");
 }
 
-export async function markItemReceived(db: Db, userId: string, itemId: string): Promise<void> {
-  await withUserContext(db, userId, (tx) => tx.execute(sql`select mark_item_received(${itemId})`)).catch(translate);
+export interface ReceivedGift {
+  itemId: string;
+  name: string;
+  contributors: string[];
+}
+
+/** Returns who gave the gift: the moment the owner is allowed to learn it. */
+export async function markItemReceived(db: Db, userId: string, itemId: string): Promise<ReceivedGift> {
+  return withUserContext(db, userId, async (tx) => {
+    await tx.execute(sql`select mark_item_received(${itemId})`);
+    // the names only: the event also holds the contributors' ids, which the owner never gets
+    const [gift] = rows<{ name: string; contributors: unknown }>(
+      await tx.execute(sql`
+        select i.name, e.metadata -> 'contributors' as contributors
+        from list_items i left join activity_events e on e.item_id = i.id and e.event_type = 'item_received'
+        where i.id = ${itemId} order by e.created_at desc, e.id limit 1`),
+    );
+    // removed while the request was on its way
+    if (!gift) throw new UserError("That is no longer there.");
+    const contributors = Array.isArray(gift.contributors) ? (gift.contributors as string[]) : [];
+    return { itemId, name: gift.name, contributors };
+  }).catch(translate);
 }
 
 /** A new reusable share link. 256 random bits, url-safe. */
@@ -410,18 +459,19 @@ export async function removeMember(db: Db, userId: string, listId: string, membe
 export interface PublicListView {
   title: string;
   description: string | null;
+  eventDate: string | null;
   ownerName: string;
   /** Sent to one e-mail address: only that one can join. */
   invitation: boolean;
-  items: { id: string; name: string; description: string | null; url: string | null; price: string | null }[];
+  items: { id: string; name: string; icon: string | null; priority: number | null; description: string | null; url: string | null; price: string | null }[];
 }
 
 export async function publicListByToken(db: Db, token: string): Promise<PublicListView | null> {
   if (!token || token.length > 200) return null;
   return withUserContext(db, null, async (tx) => {
-    const list = rows<{ title: string; description: string | null; owner_display_name: string; invitation: boolean }>(
+    const list = rows<{ title: string; description: string | null; event_date: string | null; owner_display_name: string; invitation: boolean }>(
       await tx.execute(sql`
-        select title, description, owner_display_name, is_invitation_token(${token}) as invitation
+        select title, description, event_date::text as event_date, owner_display_name, is_invitation_token(${token}) as invitation
         from guest_view_list_by_token(${token})`),
     )[0];
     if (!list) return null;
@@ -431,14 +481,17 @@ export async function publicListByToken(db: Db, token: string): Promise<PublicLi
       description: string | null;
       url: string | null;
       price: string | null;
+      icon: string | null;
+      priority: number | null;
     }>(
       await tx.execute(
-        sql`select id, name, description, url, price::text as price from guest_view_items_by_token(${token})`,
+        sql`select id, name, description, url, price::text as price, icon, priority from guest_view_items_by_token(${token})`,
       ),
     );
     return {
       title: list.title,
       description: list.description,
+      eventDate: list.event_date,
       ownerName: list.owner_display_name,
       invitation: list.invitation,
       items,
@@ -494,6 +547,8 @@ export interface PoolRequest {
 export interface GuestItem {
   id: string;
   name: string;
+  icon: string | null;
+  priority: number | null;
   description: string | null;
   url: string | null;
   price: string | null;
@@ -513,7 +568,7 @@ export interface GuestItem {
   };
 }
 export interface GuestListView {
-  list: { id: string; title: string; description: string | null; ownerName: string };
+  list: { id: string; title: string; description: string | null; eventDate: string | null; ownerName: string };
   canReserve: boolean;
   items: GuestItem[];
   /** Received gifts the caller paid into: the split stays visible to the pool. */
@@ -526,11 +581,12 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
       id: string;
       title: string;
       description: string | null;
+      event_date: string | null;
       owner_name: string | null;
       can_reserve: boolean;
     }>(
       await tx.execute(sql`
-        select l.id, l.title, l.description,
+        select l.id, l.title, l.description, l.event_date::text as event_date,
                (select display_name from user_public_profiles where id = l.owner_id) as owner_name,
                coalesce((select s.can_reserve from list_shares s
                           where s.list_id = l.id and s.user_id = ${userId} and s.status = 'accepted'), false) as can_reserve
@@ -544,6 +600,8 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
       description: string | null;
       url: string | null;
       price: string | null;
+      icon: string | null;
+      priority: number | null;
       pool_id: string | null;
       join_mode: "open" | "approval_required" | null;
       split_mode: "auto" | "manual" | null;
@@ -554,7 +612,7 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
       has_declined: boolean | null;
     }>(
       await tx.execute(sql`
-        select i.id, i.name, i.description, i.url, i.price::text as price,
+        select i.id, i.name, i.description, i.url, i.price::text as price, i.icon, i.priority,
                p.id as pool_id, p.join_mode, p.split_mode,
                p.organizer_id = ${userId} as is_organizer,
                exists (select 1 from gift_contributions c where c.pool_id = p.id and c.contributor_id = ${userId}) as is_member,
@@ -565,7 +623,7 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
         left join reservations r on r.item_id = i.id and r.status = 'active'
         left join gift_pools p on p.reservation_id = r.id
         where i.list_id = ${listId} and not i.is_cleared
-        order by i.created_at, i.id`),
+        order by i.priority desc nulls last, i.created_at, i.id`),
     );
 
     const finished = rows<{ id: string; name: string; pool_id: string }>(
@@ -624,7 +682,13 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
     }
 
     return {
-      list: { id: list.id, title: list.title, description: list.description, ownerName: list.owner_name ?? "" },
+      list: {
+        id: list.id,
+        title: list.title,
+        description: list.description,
+        eventDate: list.event_date,
+        ownerName: list.owner_name ?? "",
+      },
       canReserve: list.can_reserve,
       items: items.map((i) => ({
         id: i.id,
@@ -632,6 +696,8 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
         description: i.description,
         url: i.url,
         price: i.price,
+        icon: i.icon,
+        priority: i.priority,
         reservation: i.pool_id
           ? {
               poolId: i.pool_id,

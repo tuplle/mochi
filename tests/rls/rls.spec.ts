@@ -494,7 +494,7 @@ describe("share links (anonymous token path)", () => {
     const items = await q(null, `select * from guest_view_items_by_token('${LINK_TOKEN}')`);
     expect(items.map((r) => r.name)).toEqual(["Reserved thing", "Free thing"]); // cleared item hidden, stable order
     for (const row of items) expect(Object.keys(row)).not.toContain("reserved");
-    expect(Object.keys(items[0]).sort()).toEqual(["description", "id", "image_url", "name", "price", "priority", "url"]);
+    expect(Object.keys(items[0]).sort()).toEqual(["description", "icon", "id", "image_url", "name", "price", "priority", "url"]);
   });
 
   it("an unknown or revoked token yields nothing", async () => {

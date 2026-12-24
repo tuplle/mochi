@@ -136,6 +136,7 @@ Priority order for this app:
   - `mochi_owner`: owns the schema and runs migrations (`DATABASE_URL_MIGRATOR`); **not** a superuser.
   - `mochi_app`: the application at runtime (`DATABASE_URL`); no `SUPERUSER`/`BYPASSRLS`, RLS always applies.
   - `mochi_auth`: Better Auth only (`DATABASE_URL_AUTH`). It may touch `users`, `sessions`, `accounts`, `verifications` and **nothing else** (plus `take_notice_mails()`, the e-mail queue: it is the only role that may read addresses); `mochi_app` has no access to the three auth tables (no session or OAuth data reachable from product code).
+- Changing a function's return type means `DROP` + `CREATE`, which loses its grants: `GRANT EXECUTE ... TO mochi_app` again in the same migration.
 - Tables use `ENABLE`, **not** `FORCE`, row level security. The `SECURITY DEFINER` helpers (owned by `mochi_owner`) rely on the owner's RLS exemption; this is what breaks policy recursion. Never connect the app as `mochi_owner`.
 - Raw queries (`tx.execute(sql...)`) get the `pg` driver's default types since drizzle-orm 1.0.0-rc.6: `timestamp`, `timestamptz` and `date` arrive as `Date`, not string. Cast to `::text` when a string is expected (as `cleared_at` is), or type the field as `Date`.
 - Every request-scoped transaction must set the identity first. Use the shared helper `withUserContext(db, userId | null, fn)` in `src/lib/db/context.ts`; it uses `set_config('app.current_user_id', $1, true)` (`SET LOCAL` cannot take a bind parameter) and validates the UUID. The identity is `session.user.id` (Better Auth's user id **is** `users.id`); read it with `currentUserId(ev)` from `src/lib/session.ts`.
@@ -162,8 +163,8 @@ Tables (all UUID primary keys):
 
 - `users` (Better Auth `user`): email (unique), email_verified, display_name (= Better Auth `name`), image, invites_at.
 - `sessions`, `accounts` (provider_id + account_id unique; provider tokens are not stored), `verifications`: Better Auth core tables, only `mochi_auth` can access them.
-- `lists`: owner_id, title, description.
-- `list_items`: list_id, name, description, url, image_url, price, priority, is_cleared, cleared_at.
+- `lists`: owner_id, title, description, event_date (optional).
+- `list_items`: list_id, name, description, url, image_url, price, priority (NULL "nice to have", 1, 2), icon (NULL = gift; keys in `src/lib/wish-icons.ts`, checked by the database), is_cleared, cleared_at. Wishes are ordered by priority, then `created_at`: never by anything reservations could move.
 - `list_shares`: list_id, token (unique), user_id (nullable until claimed), invited_email, status (`pending`/`accepted`/`revoked`), can_reserve, accepted_at, revoked_at. Unique (list_id, user_id).
 - `reservations`: item_id, reserved_by, status (`active`/`cancelled`/`fulfilled`), cancelled_at. **Partial unique index: one `active` reservation per item.**
 - `gift_pools`: reservation_id (unique), organizer_id (`ON DELETE RESTRICT`), join_mode (`open`/`approval_required`), split_mode (`auto`/`manual`).
@@ -196,19 +197,12 @@ An erased account must get nothing new: whatever writes about old data (finished
 | Path | Purpose |
 |---|---|
 | `drizzle/schema.ts` | Drizzle tables, enums, indexes (source of truth). |
-| `drizzle/migrations/*_init` | Generated table migration. |
-| `drizzle/migrations/*_rls_policies` | Custom: helpers, RLS policies, triggers, access functions, grants. |
-| `drizzle/migrations/*_user_visibility` | Custom: `users` policies, `user_public_profiles` view. |
-| `drizzle/migrations/*_pool_split` | Generated: `split_mode`, nullable `share_percentage`. |
-| `drizzle/migrations/*_pool_split_logic` | Custom: split triggers, deferred total check, `leave_pool`, `leave_list`, contributor names in `mark_item_received`. |
-| `drizzle/migrations/*_audit_fixes` | Custom: join deadlock, reserve/received race, finished pools, `remove_list_member`, reduced `mochi_app` rights. |
-| `drizzle/migrations/*_received_gifts_immutable` | Custom: the owner cannot change or delete a received wish. |
-| `drizzle/migrations/*_leave_list_frees_solo_gifts` | Custom: `leave_list` frees gifts held alone. |
-| `drizzle/migrations/*_received_gift_contributor_ids` | Custom: `mark_item_received` also stores contributor ids. |
-| `drizzle/migrations/*_activity_feed` | Custom: who reads which event, triggers that write them. |
-| `drizzle/migrations/*_notices`, `*_notices_and_erasure` | Table; custom: notice triggers, mail queue, `erase_my_account`. |
-| `drizzle/migrations/*_notice_item`, `*_notice_wish_changed` | Column; custom: tells gift members that a reserved wish was changed, one notice per wish. |
-| `drizzle/migrations/*_invite_counter`, `*_invite_by_email` | Columns; custom: the e-mail invitation with its daily limit. |
+| `drizzle/migrations/*_init` | Generated from `schema.ts`: tables, enums, indexes, checks. |
+| `drizzle/migrations/*_rules` | Hand-written, everything Drizzle cannot generate: functions (RLS helpers, access functions, anonymous view), RLS policies, `user_public_profiles`, triggers (pool split, activity feed, notices), grants. |
+| `src/components/celebration.tsx` | Who gave the gift, shown to the owner right after "I received it". |
+| `src/components/wish-icon.tsx`, `priority.tsx`, `event-date.tsx` | Icon tile, priority badge and choice, list date (formatted in UTC so server and browser agree). |
+| `src/components/qr-code.tsx`, `open-link.tsx` | QR code of a share link (`uqr`); the field on `/` that opens a pasted link (`invitePath`). |
+| `src/lib/social.ts`, `public/og.png` | Link preview tags. Nothing about a list goes into them; the invitation page is `noindex`. |
 | `src/components/edit-dialog.tsx`, `wish-fields.tsx` | Edit popover (saved values come back on every open) and the inputs shared by adding and editing a wish. |
 | `src/lib/notice-mail.ts` | Sends the queued e-mails, in the background (never awaited: timing must not show how many had a gift). |
 | `src/lib/rate-limit.ts` | Per-address limit of the invitation page. |
@@ -222,7 +216,7 @@ An erased account must get nothing new: whatever writes about old data (finished
 | `src/lib/services/activity.ts` | The feed query: separate branches for own lists (people only) and lists shared with me. |
 | `src/lib/services/wishlist.ts` | Application services. **Owner functions never read reservation/pool tables; guest functions are the only readers.** All go through `withUserContext`. |
 | `src/lib/commands.ts` | Form-command dispatcher (`runCommand`): maps form fields to services and `UserError` to messages. |
-| `src/lib/redirect.ts` | `safeRedirectPath` (open-redirect guard), `loginUrl`. |
+| `src/lib/redirect.ts` | `safeRedirectPath` (open-redirect guard), `loginUrl`, `invitePath`. |
 | `src/routes/` | `layout.tsx` (navbar), `index.tsx` (my lists / create), `login/`, `lists/[id]/` (owner view vs guest view), `account/` (display name, data export, account deletion), `activity/` (feed), `join/[token]/` (public preview + join). Internal links use the canonical trailing slash (`/lists/<id>/`). Destructive commands ask first (`ConfirmAction`, native popover); a command that changed nothing throws `UserError` instead of reporting success. Actions that end the session submit with `reloadDocument` (a client-side redirect to the current page shows nothing new). |
 | `tests/rls/`, `tests/auth/`, `tests/services/`, `tests/helpers/` | Integration tests (`pnpm test.integration`): five roles + owner blindness + pool rules; Better Auth flow and guard rails; services and the owner/guest split. |
 | `tests/e2e/smoke.mjs` | HTTP end-to-end test against the built server (`pnpm build && pnpm test.e2e`): sign-in, forms, owner blindness over HTTP, cookies, rate limit. |
@@ -232,7 +226,7 @@ Looking at the UI from an agent: if the browser panel is not drawn, drive `firef
 
 `drizzle-orm` and `drizzle-kit` are pinned to exact versions on purpose: a range like `^1.0.0-rc.6` also matches hash builds such as `1.0.0-rc.5-ab785fc` (semver sorts them higher), so pnpm silently keeps the old build.
 
-Workflow: edit `schema.ts`, `pnpm drizzle:generate`; for SQL Drizzle cannot generate use `drizzle-kit generate --custom --name=...`. Migrations are applied with `pnpm drizzle:migrate`.
+Workflow: edit `schema.ts`, `pnpm drizzle:generate`; for SQL Drizzle cannot generate use `drizzle-kit generate --custom --name=...`. Migrations are applied with `pnpm drizzle:migrate`. The 22 development migrations were merged into `*_init` and `*_rules` before the first deployment (2026-12-24); once a database exists that must keep its data, only add migrations.
 
 ### User-visibility rule (decided)
 A user sees their own full profile row. For anyone connected through a shared list (owner/guest, or co-guests) they see **only `display_name`**: never email or account data. UI that names other users must read from `user_public_profiles`, not `users`.
@@ -250,6 +244,8 @@ Fixed and covered by `tests/`: policy recursion, pool visibility, `user_public_p
 5. Better Auth skips the Origin/`callbackURL` checks when `NODE_ENV=test`; `advanced.disableOriginCheck: false` is set explicitly and covered by tests.
 6. **Rare deadlock between removing a wish and leaving its gift** (the feed triggers lock `list_items` through the foreign key while the leaver holds the pool). `withUserContext` retries it, so the only effect is a delay of about a second. Accepted. Under heavy concurrency on one list (about 10 simultaneous actions) an account erasure can lose all three tries; the user gets an error and can repeat it.
 7. Not built yet in the UI: view-only links.
+8. **Qwik draws `checked` / `selected` as properties only** (not attributes) when it renders in the browser, so `form.reset()` (`spaReset`) unchecks such radios. Mark the default with `data-default` and re-check it in `onSubmitCompleted$` (see the add-wish form); `EditDialog` restores radios through `data-saved` on the saved one.
+9. A `devDependency` imported by server code stays external in the Node build and a production install would crash. Put it in `dependencies`, or in `ssr.noExternal` (`adapters/fastify/vite.config.ts`, used for `lucide-static`). The e2e test checks the built imports.
 
 ---
 
@@ -262,6 +258,6 @@ Fixed and covered by `tests/`: policy recursion, pool visibility, `user_public_p
 
 ## 10. Next steps
 
-1. The vertical slice exists (sign-in, lists, items, share link, join, reserve, pools, received gifts). The activity feed, list and wish editing, list deletion, account deletion, data export and e-mail invitations are built. Next: a visual pass in the browser (the UI has been verified by HTTP tests only, not by eye). Read data through `withUserContext` only.
+1. The vertical slice exists (sign-in, lists, items, share link, join, reserve, pools, received gifts). The activity feed, list and wish editing, list deletion, account deletion, data export and e-mail invitations are built, as are wish icons and priorities, list dates, the received-gift celebration, QR codes, pasting a link and link previews. Next: the new design (stage 11 of the plan) and a visual pass by the user. Read data through `withUserContext` only.
 2. Wire the real providers: Google and GitHub client credentials, Mailtrap sender (enter secrets through the secure form).
 3. Write the privacy policy before the first real user.

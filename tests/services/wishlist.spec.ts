@@ -130,7 +130,7 @@ describe("sharing by link", () => {
     const view = await publicListByToken(db, token);
     expect(view).toMatchObject({ title: "Birthday 2027", ownerName: "Olga Owner" });
     expect(view!.items.map((i) => i.name)).toEqual(["Bike", "Book"]);
-    expect(Object.keys(view!.items[0]).sort()).toEqual(["description", "id", "name", "price", "url"]);
+    expect(Object.keys(view!.items[0]).sort()).toEqual(["description", "icon", "id", "name", "price", "priority", "url"]);
     expect(await publicListByToken(db, "nope")).toBeNull();
     expect(await publicListByToken(db, "x".repeat(500))).toBeNull();
   });

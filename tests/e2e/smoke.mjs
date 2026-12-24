@@ -9,10 +9,11 @@
  *   pnpm build && pnpm test.e2e
  */
 import { spawn, execFileSync } from "node:child_process";
-import { createWriteStream, existsSync, readFileSync } from "node:fs";
+import { createWriteStream, existsSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { renderSVG } from "uqr";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
 const PORT = 3996;
@@ -144,12 +145,12 @@ try {
   check("e-mail is not serialized into the page", !/olga-\d+@example\.test/.test(home2.text));
 
   console.log("## owner creates a list and wishes");
-  const created = await owner.act("/", { title: "Birthday 2027" });
+  const created = await owner.act("/", { title: "Birthday 2027", eventDate: "2027-06-12" });
   check("create list redirects to /lists/<id>/", created.status === 302 && /\/lists\/[0-9a-f-]{36}\/$/.test(created.location ?? ""), created.location);
   const listPath = new URL(created.location, BASE).pathname;
   let page = (await owner.get(listPath)).text;
   check("empty-list onboarding is shown", page.includes("Your list is empty"));
-  await owner.act(listPath, { cmd: "addItem", name: "Mountain bike", url: "https://shop.example/bike", price: "499,00" });
+  await owner.act(listPath, { cmd: "addItem", name: "Mountain bike", url: "https://shop.example/bike", price: "499,00", icon: "camera", priority: "2" });
   await owner.act(listPath, { cmd: "addItem", name: "Hostile link", url: "javascript:alert(1)" });
   page = (await owner.get(listPath)).text;
   check("item listed with its price", page.includes("Mountain bike") && page.includes("499.00"));
@@ -160,15 +161,36 @@ try {
   page = (await owner.get(listPath)).text;
   const joinUrl = page.match(/http:\/\/localhost:3996\/join\/[A-Za-z0-9_-]+/)?.[0];
   check("share link shown", !!joinUrl);
+  check("share link offered as a QR code of exactly that link", page.includes(renderSVG(joinUrl, { border: 4 })));
   const joinPath = new URL(joinUrl).pathname + "/";
 
   console.log("## anonymous visitor opens the share link");
   const visitor = new Client();
   const pub = await visitor.get(joinPath);
   check("public page shows the list, its items and the owner's name", pub.status === 200 && pub.text.includes("Mountain bike") && /olga-\d+(&#39;|')s wishlist/.test(pub.text), pub.text.slice(0, 200));
+  check("public page marks a dream wish", pub.text.includes("Dream wish"));
+  check("public page shows the list's date", pub.text.includes("12 June 2027"));
+  check("public page shows the wishes' icons", pub.text.includes("lucide-camera") && pub.text.includes("lucide-gift"));
+  console.log("## link previews");
+  const tags = (html) => [...html.matchAll(/<meta[^>]*>/g)].map((m) => m[0]).join("\n");
+  for (const [name, html] of [["home", (await visitor.get("/")).text], ["invitation", pub.text]]) {
+    check(`${name}: has a preview card`, tags(html).includes(`content="${BASE}/og.png"`) && /property="og:title"/.test(tags(html)), tags(html));
+  }
+  check("the invitation's card says nothing about the list", !/Birthday|Mountain|olga/.test(tags(pub.text)), tags(pub.text));
+  check("the invitation is not for search engines", /<meta(?=[^>]*name="robots")[^>]*content="noindex"/.test(pub.text));
+  const image = await fetch(`${BASE}/og.png`);
+  check("the preview image is served", image.status === 200 && image.headers.get("content-type") === "image/png", `${image.status} ${image.headers.get("content-type")}`);
+
   check("public page offers sign-in", pub.text.includes("Sign in to join"));
   check("public page has NO reservation status or controls", !/>Reserve<|Reserved|organiz|Join this gift/i.test(pub.text));
   check("bogus token: 404", (await visitor.get("/join/nope/")).status === 404);
+
+  console.log("## a pasted link");
+  const paste = (link) => visitor.act("/", { link });
+  const pasted = await paste(`  ${joinUrl}  `);
+  check("a pasted share link leads to its invitation", pasted.status === 302 && pasted.location === joinPath, `${pasted.status} ${pasted.location}`);
+  const foreign = await paste(joinUrl.replace("localhost:3996", "evil.example"));
+  check("a link to another site is refused", foreign.status !== 302 && foreign.text.includes("That is not a link to a Mochi list.") && foreign.text.includes('aria-describedby="open-link-error"'), `${foreign.status} ${foreign.location}`);
 
   console.log("## guest signs in, joins, reserves");
   const guest = new Client();
@@ -264,7 +286,9 @@ try {
   check("a faded toast does not swallow clicks", /class="toast [^"]*pointer-events-none/.test(attempt.text));
 
   console.log("## received gift");
-  await owner.act(listPath, { cmd: "receive", itemId: bikeId });
+  const unwrapped = await owner.act(listPath, { cmd: "receive", itemId: bikeId });
+  const dialog = unwrapped.text.match(/<dialog[^>]* open[\s\S]*?<\/dialog>/)?.[0] ?? "";
+  check("the givers are celebrated right away", dialog.includes("Gifted with love by") && /gita-\d+/.test(dialog));
   const rec = (await owner.get(listPath)).text;
   check("owner sees 'Received gifts' with the contributor's name", rec.includes("Received gifts") && /From gita-\d+/.test(rec));
   check("contributor shares are not shown to the owner", !/\d\d(\.\d+)?\s?%/.test(rec));
@@ -454,6 +478,15 @@ try {
   const requestLines = logText.split("\n").filter((l) => l.startsWith("{")).join("\n");
   check("request log has no share or sign-in token", requestLines.includes("/join/***") && !requestLines.includes(joinPath.split("/")[2]) && !requestLines.includes("token="));
   check("no unhandled errors in the server log", !/QWIK ERROR|"level":50|Error:/.test(logText), (logText.match(/.*(QWIK ERROR|"level":50|Error:).*/g) ?? []).slice(0, 3).join("\n"));
+  console.log("## production dependencies");
+  // a production install has no devDependencies: what the server imports must be declared
+  const declared = Object.keys(JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).dependencies);
+  const built = ["server/entry.fastify.js", ...readdirSync(join(ROOT, "server/build")).map((f) => `server/build/${f}`)];
+  const imported = built.flatMap((f) =>
+    [...readFileSync(join(ROOT, f), "utf8").matchAll(/(?:from|import)\s*\(?\s*"([^"./][^"\n]*)"/g)].map((m) => m[1]),
+  );
+  const missing = imported.filter((i) => !i.startsWith("node:") && !declared.some((d) => i === d || i.startsWith(`${d}/`)));
+  check("the server build imports only production dependencies", imported.length > 0 && missing.length === 0, [...new Set(missing)].join(", "));
 } catch (e) {
   fail++;
   console.log("SCRIPT ERROR", e);

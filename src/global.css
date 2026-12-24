@@ -16,3 +16,11 @@
     }
   }
 }
+
+/* a dialog opened from inside a `join` must not inherit its square corners */
+.modal {
+  --join-ss: initial;
+  --join-se: initial;
+  --join-es: initial;
+  --join-ee: initial;
+}

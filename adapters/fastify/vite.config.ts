@@ -10,6 +10,8 @@ export default extendConfig(baseConfig, () => {
         input: ["src/entry.fastify.tsx"],
       },
     },
+    // a devDependency of 60 MB: only the icons used go into the server build
+    ssr: { noExternal: ["lucide-static"] },
     plugins: [nodeServerAdapter({ name: "fastify" })],
   };
 });

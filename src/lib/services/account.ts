@@ -57,9 +57,9 @@ export async function exportAccount(db: Db, authPool: Pool, userId: string) {
   const mine = await listMyLists(db, userId);
   // the owner view leaves these out for received wishes
   const receivedDetails = await withUserContext(db, userId, async (tx) =>
-    rows<{ id: string; description: string | null; url: string | null; price: string | null }>(
+    rows<{ id: string; description: string | null; url: string | null; price: string | null; icon: string | null; priority: number | null }>(
       await tx.execute(sql`
-        select id, description, url, price::text as price from list_items
+        select id, description, url, price::text as price, icon, priority from list_items
         where is_cleared and list_id = any(array(select id from lists where owner_id = current_app_user_id()))`),
     ),
   );
@@ -71,7 +71,8 @@ export async function exportAccount(db: Db, authPool: Pool, userId: string) {
     lists.push({
       title: list.title,
       description: list.description,
-      wishes: view.items.map(({ name, description, url, price }) => ({ name, description, url, price })),
+      eventDate: view.list.eventDate,
+      wishes: view.items.map(({ name, description, url, price, icon, priority }) => ({ name, description, url, price, icon, priority })),
       received: view.received.map(({ id, name, clearedAt, contributors }) => ({
         name,
         ...details.get(id),

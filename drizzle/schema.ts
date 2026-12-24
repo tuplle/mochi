@@ -16,6 +16,7 @@ import {
   text,
   boolean,
   numeric,
+  date,
   smallint,
   jsonb,
   timestamp,
@@ -187,6 +188,8 @@ export const lists = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     title: text("title").notNull(),
     description: text("description"),
+    // the birthday or celebration the list is for
+    eventDate: date("event_date"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -212,6 +215,8 @@ export const listItems = pgTable(
     imageUrl: text("image_url"),
     price: numeric("price", { precision: 10, scale: 2 }),
     priority: smallint("priority"),
+    // NULL is the default, a gift; the keys are those of src/lib/wish-icons.ts
+    icon: text("icon"),
     isCleared: boolean("is_cleared").notNull().default(false),
     clearedAt: timestamp("cleared_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -223,6 +228,12 @@ export const listItems = pgTable(
   },
   (table) => ({
     listIdx: index("idx_list_items_list").on(table.listId),
+    // NULL is "nice to have"
+    priorityCheck: check("list_items_priority_check", sql`${table.priority} IN (1, 2)`),
+    iconCheck: check(
+      "list_items_icon_check",
+      sql`${table.icon} IN ('gift', 'book', 'headphones', 'music', 'game', 'puzzle', 'art', 'camera', 'computer', 'phone', 'watch', 'jewellery', 'clothes', 'shoes', 'bike', 'sport', 'outdoor', 'travel', 'ticket', 'kitchen', 'drink', 'home', 'garden', 'pet')`
+    ),
   })
 );
 
@@ -379,7 +390,7 @@ export const giftContributions = pgTable(
       sql`${table.sharePercentage} > 0 AND ${table.sharePercentage} <= 100`
     ),
     // sum(share_percentage) <= 100 PER POOL is a cross-row rule: enforced by a
-    // deferred constraint trigger (see the pool_split_logic migration).
+    // deferred constraint trigger (see the rules migration).
   })
 );
 

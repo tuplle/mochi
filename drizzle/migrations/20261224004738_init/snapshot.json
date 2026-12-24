@@ -2,7 +2,7 @@
   "type": "base",
   "version": "10",
   "dialect": "postgres",
-  "id": "55d54c5f-40bf-4c6e-ac7d-b7fb746342ec",
+  "id": "4b7e4598-918e-46ed-a8a3-12382780bce2",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -70,6 +70,23 @@
         "n|enum|public.join_request_status",
         "e|enum|public.join_request_status",
         "n|type|public.join_request_status"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_enum",
+      "statementTarget": [
+        "enum",
+        "public",
+        "pool_split_mode"
+      ],
+      "writes": [
+        "s|enum|public.pool_split_mode",
+        "n|enum|public.pool_split_mode",
+        "e|enum|public.pool_split_mode",
+        "n|type|public.pool_split_mode"
       ],
       "reads": [
         "n|sch|public"
@@ -186,7 +203,8 @@
       ],
       "reads": [
         "n|sch|public",
-        "n|enum|public.join_mode"
+        "n|enum|public.join_mode",
+        "n|enum|public.pool_split_mode"
       ]
     },
     {
@@ -263,6 +281,25 @@
         "n|rel|public.lists",
         "n|type|public.lists",
         "n|rel|public.lists_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "notices"
+      ],
+      "writes": [
+        "s|tbl|public.notices",
+        "n|tbl|public.notices",
+        "e|tbl|public.notices",
+        "n|rel|public.notices",
+        "n|type|public.notices",
+        "n|rel|public.notices_pkey"
       ],
       "reads": [
         "n|sch|public"
@@ -651,6 +688,27 @@
         "n|tbl|public.lists",
         "n|sch|public",
         "n|col|public.lists.owner_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "notices",
+        "idx_notices_user"
+      ],
+      "writes": [
+        "s|idx|public.idx_notices_user",
+        "n|idx|public.idx_notices_user",
+        "e|idx|public.idx_notices_user",
+        "n|rel|public.idx_notices_user"
+      ],
+      "reads": [
+        "n|tbl|public.notices",
+        "n|sch|public",
+        "n|col|public.notices.user_id",
+        "n|col|public.notices.created_at"
       ]
     },
     {
@@ -1080,6 +1138,52 @@
       "statementTarget": [
         "table",
         "public",
+        "notices"
+      ],
+      "writes": [
+        "s|fk|public.notices.notices_user_id_users_id_fkey",
+        "n|fk|public.notices.notices_user_id_users_id_fkey",
+        "e|fk|public.notices.notices_user_id_users_id_fkey",
+        "n|con|public.notices.notices_user_id_users_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.notices",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.notices.user_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "notices"
+      ],
+      "writes": [
+        "s|fk|public.notices.notices_actor_id_users_id_fkey",
+        "n|fk|public.notices.notices_actor_id_users_id_fkey",
+        "e|fk|public.notices.notices_actor_id_users_id_fkey",
+        "n|con|public.notices.notices_actor_id_users_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.notices",
+        "n|sch|public",
+        "n|tbl|public.users",
+        "n|sch|public",
+        "n|col|public.notices.actor_id",
+        "n|col|public.users.id",
+        "e|uniqueness|public.users.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
         "reservations"
       ],
       "writes": [
@@ -1196,6 +1300,12 @@
     },
     {
       "schema": "public",
+      "name": "notices",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
       "name": "reservations",
       "isRlsEnabled": false,
       "entityType": "tables"
@@ -1252,6 +1362,15 @@
         "pending",
         "approved",
         "declined"
+      ],
+      "entityType": "enums"
+    },
+    {
+      "schema": "public",
+      "name": "pool_split_mode",
+      "values": [
+        "auto",
+        "manual"
       ],
       "entityType": "enums"
     },
@@ -1593,7 +1712,7 @@
       "name": "share_percentage",
       "type": "numeric(5,2)",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
@@ -1674,6 +1793,19 @@
       "notNull": true,
       "dimensions": 0,
       "default": "'open'",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "gift_pools",
+      "name": "split_mode",
+      "type": "pool_split_mode",
+      "typeSchema": "public",
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'auto'",
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -1878,6 +2010,19 @@
       "table": "list_items",
       "name": "priority",
       "type": "smallint",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "list_items",
+      "name": "icon",
+      "type": "text",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
@@ -2123,6 +2268,19 @@
     {
       "schema": "public",
       "table": "lists",
+      "name": "event_date",
+      "type": "date",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "lists",
       "name": "created_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
@@ -2142,6 +2300,149 @@
       "notNull": true,
       "dimensions": 0,
       "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "gen_random_uuid()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "user_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "kind",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "actor_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "list_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "item_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "list_title",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "item_name",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "share",
+      "type": "numeric(5,2)",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "created_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "mailed_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -2389,6 +2690,19 @@
       "notNull": false,
       "dimensions": 0,
       "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "users",
+      "name": "invites_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 1,
+      "default": "'{}'",
       "generated": null,
       "identity": null,
       "entityType": "columns"
@@ -2841,6 +3155,33 @@
     },
     {
       "schema": "public",
+      "table": "notices",
+      "name": "idx_notices_user",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "user_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "created_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
       "table": "reservations",
       "name": "idx_reservations_item",
       "nameExplicit": true,
@@ -3179,6 +3520,40 @@
     },
     {
       "schema": "public",
+      "table": "notices",
+      "name": "notices_user_id_users_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "user_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "notices",
+      "name": "notices_actor_id_users_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "actor_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "users",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
       "table": "reservations",
       "name": "reservations_item_id_list_items_id_fkey",
       "nameExplicit": false,
@@ -3310,6 +3685,16 @@
     },
     {
       "schema": "public",
+      "table": "notices",
+      "name": "notices_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
       "table": "reservations",
       "name": "reservations_pkey",
       "columns": [
@@ -3397,6 +3782,20 @@
       "table": "gift_contributions",
       "name": "chk_share_percentage_range",
       "value": "\"share_percentage\" > 0 AND \"share_percentage\" <= 100",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "list_items",
+      "name": "list_items_priority_check",
+      "value": "\"priority\" IN (1, 2)",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "list_items",
+      "name": "list_items_icon_check",
+      "value": "\"icon\" IN ('gift', 'book', 'headphones', 'music', 'game', 'puzzle', 'art', 'camera', 'computer', 'phone', 'watch', 'jewellery', 'clothes', 'shoes', 'bike', 'sport', 'outdoor', 'travel', 'ticket', 'kitchen', 'drink', 'home', 'garden', 'pet')",
       "entityType": "checks"
     }
   ]

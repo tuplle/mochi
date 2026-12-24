@@ -22,3 +22,23 @@ export function safeRedirectPath(value: unknown, fallback = "/"): string {
 export function loginUrl(returnTo: string): string {
   return `/login/?redirectTo=${encodeURIComponent(safeRedirectPath(returnTo))}`;
 }
+
+/**
+ * The invitation page behind what somebody pasted: a share link of this site
+ * (with or without the scheme), its path, or the bare token. `null` otherwise.
+ * The result is built from the token alone, so it can never lead elsewhere.
+ */
+export function invitePath(value: unknown, origin: string): string | null {
+  if (typeof value !== "string") return null;
+  let text = value.trim();
+  const { host, protocol } = new URL(origin);
+  if (text.startsWith(`${host}/`)) text = `${protocol}//${text}`;
+  if (/^https?:/i.test(text)) {
+    if (!URL.canParse(text)) return null;
+    const url = new URL(text);
+    if (url.origin !== origin) return null;
+    text = url.pathname;
+  }
+  const token = /^(?:\/join\/)?([A-Za-z0-9_-]{20,200})\/?$/.exec(text)?.[1];
+  return token ? `/join/${token}/` : null;
+}

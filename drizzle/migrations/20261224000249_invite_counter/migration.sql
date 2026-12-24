@@ -1,1 +1,0 @@
-ALTER TABLE "users" ADD COLUMN "invites_at" timestamp with time zone[] DEFAULT '{}'::timestamp with time zone[] NOT NULL;

@@ -26,7 +26,11 @@ export const EditDialog = component$<{
         aria-label={title}
         onToggle$={(event, el) => {
           if (event.newState !== "open") return;
-          for (const field of el.querySelectorAll<HTMLInputElement>("[data-saved]")) field.value = field.dataset.saved!;
+          for (const field of el.querySelectorAll<HTMLInputElement>("[data-saved]")) {
+            // a radio group marks only its saved choice
+            if (field.type === "radio") field.checked = true;
+            else field.value = field.dataset.saved!;
+          }
         }}
       >
         <div class="modal-box whitespace-normal">
