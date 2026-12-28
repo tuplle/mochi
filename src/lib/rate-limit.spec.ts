@@ -15,4 +15,30 @@ describe("rateLimiter", () => {
     allow("new", 2000);
     expect(allow.size()).toBe(1);
   });
+
+  it("sweeps once per window, the moment one is over", () => {
+    const allow = rateLimiter(1, 1000);
+    allow("a", 0);
+    allow("b", 500);
+    allow("c", 1000); // a's window ends exactly now: swept
+    expect(allow.size()).toBe(2);
+    allow("d", 1600); // b's is over too, but the next sweep is due at 2000
+    expect(allow.size()).toBe(3);
+  });
+
+  it("a sweep keeps the windows that are still running", () => {
+    const allow = rateLimiter(1, 1000);
+    allow("x", 0);
+    allow("a", 500);
+    allow("y", 1000);
+    expect(allow("a", 1100)).toBe(false);
+  });
+
+  it("starts a new window at the moment the old one ends, without waiting for a sweep", () => {
+    const allow = rateLimiter(1, 1000);
+    allow("x", 0);
+    allow("a", 500);
+    allow("y", 1000);
+    expect(allow("a", 1500)).toBe(true);
+  });
 });

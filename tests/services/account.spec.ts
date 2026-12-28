@@ -7,7 +7,6 @@ import { createDb } from "../../src/lib/db/client";
 import { withUserContext } from "../../src/lib/db/context";
 import { updateDisplayName } from "../../src/lib/services/account";
 import {
-  UserError,
   acceptShare,
   addItem,
   createList,
@@ -18,7 +17,7 @@ import {
   ownerListView,
   reserveItem,
 } from "../../src/lib/services/wishlist";
-import { resetTestDb, testUrls } from "../helpers/db";
+import { pgResult, resetTestDb, testUrls } from "../helpers/db";
 
 const urls = testUrls();
 const { db, pool: appPool } = createDb(urls.app);
@@ -69,6 +68,14 @@ describe("name rules", () => {
     await expect(updateDisplayName(db, ben, "a".repeat(61))).rejects.toThrow("at most 60 characters");
   });
 
+  it("takes a name of digits or of punctuation alone", async () => {
+    for (const name of ["42", "!"]) {
+      await updateDisplayName(db, ben, name);
+      expect(await nameOf(ben)).toBe(name);
+    }
+    await updateDisplayName(db, ben, "Ben");
+  });
+
   it.each([
     ["nothing", ""],
     ["only spaces", "   "],
@@ -82,7 +89,9 @@ describe("name rules", () => {
   it.each(["\u0000", "\u0007", "\u200E", "\u200F", "\u202A", "\u202E", "\u2066", "\u2069", "\u061C"])(
     "refuses the control or bidi character %j",
     async (bad) => {
-      await expect(updateDisplayName(db, ben, `Ben${bad}`)).rejects.toBeInstanceOf(UserError);
+      await expect(updateDisplayName(db, ben, `Ben${bad}`)).rejects.toThrow(
+        "The name contains characters that are not allowed.",
+      );
     },
   );
 
@@ -96,7 +105,7 @@ describe("name rules", () => {
     const result = await withUserContext(db, ben, (tx) =>
       tx.execute(sql`update users set display_name = 'Hacked' where id = ${anna} returning id`),
     );
-    expect(result.rows).toEqual([]);
+    expect(pgResult(result).rows).toEqual([]);
     expect(await nameOf(anna)).toBe("Anna");
   });
 });

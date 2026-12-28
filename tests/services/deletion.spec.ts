@@ -8,7 +8,6 @@ import { sendNoticeMails } from "../../src/lib/notice-mail";
 import { eraseAccount, exportAccount } from "../../src/lib/services/account";
 import { activityFeed } from "../../src/lib/services/activity";
 import {
-  UserError,
   acceptShare,
   addItem,
   createList,
@@ -26,7 +25,7 @@ import {
   reserveItem,
   setJoinMode,
 } from "../../src/lib/services/wishlist";
-import { resetTestDb, testUrls } from "../helpers/db";
+import { pgResult, resetTestDb, testUrls } from "../helpers/db";
 
 const urls = testUrls();
 const { db, pool: appPool } = createDb(urls.app);
@@ -137,7 +136,7 @@ describe("notices", () => {
     await gift(listId, id, fay);
     await removeItem(db, owner, id);
     const seenBy = async (who: string) =>
-      (await withUserContext(db, who, (tx) => tx.execute("select 1 from notices where user_id = '" + fay + "'" as never))).rows.length;
+      pgResult(await withUserContext(db, who, (tx) => tx.execute("select 1 from notices where user_id = '" + fay + "'" as never))).rows.length;
     expect(await seenBy(owner)).toBe(0);
     expect(await seenBy(fay)).toBe(1);
 
@@ -360,8 +359,18 @@ describe("export", () => {
     const poolId = await gift(asked.listId, net, uma);
     await setJoinMode(db, uma, poolId, "approval_required");
     await joinPool(db, tom, poolId);
+    await admin.query(
+      "insert into sessions (user_id, token, expires_at, ip_address, user_agent) values ($1,$2,now() + interval '1 day','203.0.113.9','test browser')",
+      [tom, randomUUID()],
+    );
+    await admin.query(
+      "insert into notices (user_id, kind, list_title, item_name) values ($1,'item_removed','Asked','Oar')",
+      [tom],
+    );
 
     const data = await exportAccount(db, authPool, tom);
+    expect(data.sessions).toMatchObject([{ ip_address: "203.0.113.9", user_agent: "test browser" }]);
+    expect(data.notices).toMatchObject([{ kind: "item_removed", list: "Asked", wish: "Oar" }]);
     expect(data.profile.image).toBe("https://img.example/tom.png");
     expect(data.signInProviders).toMatchObject([{ provider_id: "github", account_id: "gh-4711" }]);
     expect(data.joinRequests).toMatchObject([{ list: "Asked", wish: "Net", status: "pending" }]);
@@ -387,6 +396,6 @@ describe("export", () => {
   });
 
   it("is refused for somebody who does not exist", async () => {
-    await expect(exportAccount(db, authPool, randomUUID())).rejects.toBeInstanceOf(UserError);
+    await expect(exportAccount(db, authPool, randomUUID())).rejects.toThrow("That account does not exist.");
   });
 });

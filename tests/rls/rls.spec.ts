@@ -14,7 +14,7 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../../src/lib/db/client";
 import { withUserContext } from "../../src/lib/db/context";
-import { resetTestDb, testUrls } from "../helpers/db";
+import { pgResult, resetTestDb, testUrls } from "../helpers/db";
 
 const urls = testUrls();
 
@@ -43,7 +43,7 @@ type Row = Record<string, unknown>;
 const q = async (userId: string | null, text: string): Promise<Row[]> =>
   withUserContext(db, userId, async (tx) => {
     const res = await tx.execute(sql.raw(text));
-    return res.rows as Row[];
+    return pgResult(res).rows;
   });
 const count = async (userId: string | null, table: string, where = "true") =>
   Number((await q(userId, `select count(*)::int as n from ${table} where ${where}`))[0].n);
@@ -297,7 +297,7 @@ describe("gift pool: split, joining, organizer, leaving", () => {
 
     const s3 = await shares(id.g3);
     expect(s3).toEqual({ [id.g1]: 33.34, [id.g2]: 33.33, [id.g3]: 33.33 });
-    expect(Object.values(s3).reduce((a, b) => (a ?? 0) + (b ?? 0), 0)).toBeCloseTo(100, 5);
+    expect((Object.values(s3) as number[]).reduce((a, b) => a + b, 0)).toBeCloseTo(100, 5);
   });
 
   it("the organizer cannot re-assign a row to someone else", async () => {

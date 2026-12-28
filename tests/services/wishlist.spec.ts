@@ -199,6 +199,8 @@ describe("reserving and pools (guest view)", () => {
       ["Anna Guest", 50, "149.50", true],
       ["Ben Guest", 50, "149.50", false],
     ]);
+    expect((await guestListView(db, user.ben, listId))!.items[0].reservation!.role).toBe("member");
+    await expect(joinPool(db, user.ben, randomUUID())).rejects.toThrow("This gift is no longer available.");
   });
 
   it("an approval-required pool: request, approve, then join", async () => {

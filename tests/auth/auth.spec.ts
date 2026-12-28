@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { callAuth, createAuth, displayNameFromEmail, initialDisplayName, stripProviderTokens, validateVerifiedEmail, withClientIp } from "../../src/lib/auth";
 import { createDb } from "../../src/lib/db/client";
 import { withUserContext } from "../../src/lib/db/context";
-import { resetTestDb, testUrls } from "../helpers/db";
+import { pgResult, resetTestDb, testUrls } from "../helpers/db";
 
 const urls = testUrls();
 const BASE = "http://localhost:5173";
@@ -97,9 +97,31 @@ describe("magic link sign-in", () => {
   let cookie: string;
   let userId: string;
 
+  it("a failed send looks sent to the visitor and is logged without the address or the link", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = createAuth({
+      databaseUrl: urls.auth,
+      baseURL: BASE,
+      secret: "test-secret-" + randomUUID(),
+      sendMail: async () => {
+        throw new Error("mail service is down");
+      },
+    });
+    const res = await callAuth(broken.auth, BASE, "/api/auth/sign-in/magic-link", { email, callbackURL: "/" }, "203.0.113.200");
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(log).toHaveBeenCalledWith("sending the sign-in e-mail failed:", "mail service is down"));
+    log.mockRestore();
+    await broken.pool.end();
+  });
+
   it("e-mails a link, creates a verified user and a session cookie", async () => {
     const link = await requestMagicLink(email);
     expect(sent[sent.length - 1].to).toBe(email);
+    expect(sent[sent.length - 1].subject).toBe("Your Mochi sign-in link");
+    // valid for the 10 minutes the message promises
+    const [pending] = await rows("select extract(epoch from expires_at - now())::int as s from verifications order by created_at desc limit 1");
+    expect(pending.s).toBeGreaterThan(9 * 60);
+    expect(pending.s).toBeLessThanOrEqual(10 * 60);
 
     const signedIn = await signInWith(link);
     expect(signedIn.response.status).toBe(302);
@@ -120,6 +142,25 @@ describe("magic link sign-in", () => {
     expect(session?.user.name).toBe(displayNameFromEmail(email));
   });
 
+  it("a session lasts 30 days, and using it a day later starts them again", async () => {
+    const session = () => auth.api.getSession({ headers: new Headers({ cookie }) });
+    const days = async () =>
+      (await rows("select extract(epoch from expires_at - now()) / 86400 as d from sessions where user_id = $1", [userId])).map(
+        (r) => Number(r.d),
+      );
+    const age = (left: string) => owner.query(`update sessions set expires_at = now() + interval '${left}' where user_id = $1`, [userId]);
+    expect((await days())[0]).toBeCloseTo(30, 2);
+
+    // used within a day of the last refresh: left alone
+    await age("29 days 12 hours");
+    await session();
+    expect((await days())[0]).toBeCloseTo(29.5, 2);
+
+    await age("28 days");
+    await session();
+    expect((await days())[0]).toBeCloseTo(30, 2);
+  });
+
   it("signing in again with the same e-mail reuses the user", async () => {
     await signInWith(await requestMagicLink(email));
     expect(await rows("select count(*)::int as n from users where email = $1", [email])).toEqual([{ n: 1 }]);
@@ -132,9 +173,9 @@ describe("magic link sign-in", () => {
     await withUserContext(db, uid, (tx) =>
       tx.execute(`insert into lists (owner_id, title) values ('${uid}', 'Via Better Auth')` as never),
     );
-    const own = await withUserContext(db, uid, async (tx) => (await tx.execute("select title from lists" as never)).rows);
+    const own = await withUserContext(db, uid, async (tx) => pgResult(await tx.execute("select title from lists" as never)).rows);
     expect(own).toEqual([{ title: "Via Better Auth" }]);
-    const others = await withUserContext(db, randomUUID(), async (tx) => (await tx.execute("select 1 from lists" as never)).rows);
+    const others = await withUserContext(db, randomUUID(), async (tx) => pgResult(await tx.execute("select 1 from lists" as never)).rows);
     expect(others).toEqual([]);
   });
 
@@ -162,6 +203,7 @@ describe("guard rails", () => {
   it("rejects users whose e-mail the provider has not verified", () => {
     expect(validateVerifiedEmail({ user: { email: "a@b.test", emailVerified: false } })).toMatchObject({
       error: "email_not_verified",
+      errorDescription: "Your e-mail address must be verified by the sign-in provider.",
     });
     expect(validateVerifiedEmail({ user: { email: "a@b.test", emailVerified: null } })).toBeDefined();
     expect(validateVerifiedEmail({ user: { email: "", emailVerified: true } })).toBeDefined();
@@ -185,7 +227,7 @@ describe("guard rails", () => {
   it("links accounts only by verified e-mail (no trustedProviders)", () => {
     const linking = auth.options.account?.accountLinking;
     expect(linking?.enabled).toBe(true);
-    expect(linking?.trustedProviders).toBeUndefined();
+    expect((linking as { trustedProviders?: unknown }).trustedProviders).toBeUndefined();
   });
 
   it("does not offer password sign-in", async () => {
@@ -254,13 +296,16 @@ describe("guard rails", () => {
     let client = 0;
     const ask = async (email: string) =>
       (await callAuth(limited, BASE, "/api/auth/sign-in/magic-link", { email }, `198.18.0.${++client}`)).status;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     try {
       // the answer stays the same when nothing is sent
       for (let i = 0; i < 8; i++) expect(await ask(i % 2 ? "Victim@example.test" : "victim@example.test")).toBe(200);
       expect(sentTo).toHaveLength(5);
       for (let i = 0; i < 110; i++) expect(await ask(`flood-${i}@example.test`)).toBe(200);
       expect(sentTo).toHaveLength(100);
+      expect(warn).toHaveBeenCalledWith("a sign-in e-mail was not sent: limit reached");
     } finally {
+      warn.mockRestore();
       await pool.end();
     }
   });
@@ -338,6 +383,7 @@ describe("the display name cannot get around the rules", () => {
     const email = `named-${randomUUID().slice(0, 8)}@example.test`;
     const res = await post("/api/auth/sign-in/magic-link", { email, name: "Chosen by a stranger", callbackURL: "/" }, "192.0.2.72");
     expect(res.status).toBe(400);
+    expect(await res.json()).toMatchObject({ message: "name is not accepted" });
   });
 
   it("a name from a sign-in provider is cleaned or replaced", () => {

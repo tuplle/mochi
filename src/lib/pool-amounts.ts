@@ -12,7 +12,7 @@ export function poolAmounts(
   price: string | null,
   members: { share: number | null; isOrganizer: boolean }[],
 ): (string | null)[] {
-  if (price === null || members.length === 0 || members.some((m) => m.share === null)) return members.map(() => null);
+  if (price === null || members.some((m) => m.share === null)) return members.map(() => null);
 
   const total = Math.round(Number(price) * 100);
   const holder = Math.max(

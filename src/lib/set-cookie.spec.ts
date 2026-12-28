@@ -1,5 +1,5 @@
-import { expect, test } from "vitest";
-import { parseSetCookie } from "./set-cookie";
+import { expect, test, vi } from "vitest";
+import { applySetCookies, parseSetCookie } from "./set-cookie";
 
 test("parses a Better Auth session cookie without touching the value", () => {
   const c = parseSetCookie(
@@ -33,4 +33,22 @@ test("rejects garbage", () => {
   expect(parseSetCookie("")).toBeNull();
   expect(parseSetCookie("novalue")).toBeNull();
   expect(parseSetCookie("=x")).toBeNull();
+});
+
+test("ignores the spaces around names, values and attributes", () => {
+  expect(parseSetCookie("  a =1 ; Path = /x ; SameSite= Strict ")).toEqual({
+    name: "a",
+    value: "1",
+    options: { path: "/x", sameSite: "strict" },
+  });
+});
+
+test("leaves out attribute values it cannot read", () => {
+  expect(parseSetCookie("a=1; Max-Age=soon; Expires=never; SameSite=sometimes; Priority=High")?.options).toEqual({});
+});
+
+test("sets only the headers that are cookies", () => {
+  const set = vi.fn();
+  applySetCookies({ cookie: { set } } as never, ["garbage", "a=1"]);
+  expect(set.mock.calls).toEqual([["a", "1", {}]]);
 });

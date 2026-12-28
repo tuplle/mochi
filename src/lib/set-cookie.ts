@@ -31,6 +31,7 @@ export function parseSetCookie(header: string): ParsedSetCookie | null {
   for (const attr of attrs) {
     const i = attr.indexOf("=");
     const key = (i === -1 ? attr : attr.slice(0, i)).trim().toLowerCase();
+    // Stryker disable next-line ConditionalExpression,UnaryOperator,StringLiteral: flags ignore the value, the rest have one
     const val = i === -1 ? "" : attr.slice(i + 1).trim();
     switch (key) {
       case "path":

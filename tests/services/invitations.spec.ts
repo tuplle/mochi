@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createDb } from "../../src/lib/db/client";
 import { withUserContext } from "../../src/lib/db/context";
 import type { MailMessage } from "../../src/lib/mail";
@@ -141,9 +141,26 @@ describe("inviting by e-mail", () => {
   it("says so when the e-mail could not be sent", async () => {
     const { owner, listId } = await list("Broken");
     const broken = { ...mailing, send: () => Promise.reject(new Error("smtp down")) };
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     expect(await failure(inviteByEmail(db, owner, listId, "f@example.test", broken))).toBe(
       "The e-mail could not be sent. Try again later.",
     );
+    expect(log).toHaveBeenCalledWith("sending an invitation failed:", "smtp down");
+    log.mockRestore();
+  });
+
+  it("keeps a title typed over several lines on one line of the subject", async () => {
+    const { owner, listId } = await list("Big \n\n  party");
+    await invite(owner, listId, "g@example.test");
+    expect(sent.at(-1)!.subject).toMatch(/shared a wishlist with you: Big party$/);
+  });
+
+  it("takes an address of 254 characters, the longest there is, and no longer one", async () => {
+    const { owner, listId } = await list("Long");
+    const address = (length: number) => `${"a".repeat(length - "@example.test".length)}@example.test`;
+    await invite(owner, listId, address(254));
+    expect(await invitations(owner, listId)).toEqual([address(254)]);
+    expect(await failure(invite(owner, listId, address(255)))).toMatch(/Write an e-mail address/);
   });
 });
 

@@ -10,6 +10,7 @@ export function safeRedirectPath(value: unknown, fallback = "/"): string {
   if (/[\u0000-\u001f]/.test(value)) return fallback;
   try {
     const url = new URL(value, "http://placeholder.invalid");
+    // Stryker disable next-line ConditionalExpression: unreachable after the checks above, a second line of defence
     if (url.origin !== "http://placeholder.invalid") return fallback;
     // `/..//host` normalizes to `//host`, which a browser reads as another site
     if (url.pathname.startsWith("//")) return fallback;

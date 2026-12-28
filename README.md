@@ -31,15 +31,18 @@ Google and GitHub buttons appear once their client id and secret are set.
 
 ## Scripts
 
-| Script                                                        | What it does                                                        |
-| ------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `pnpm dev` / `pnpm build` / `pnpm serve`                      | Dev server / production build / run the built Fastify server        |
-| `pnpm lint`, `pnpm build.types`                               | ESLint, TypeScript                                                  |
-| `pnpm test.unit`                                              | Unit tests (no database)                                            |
-| `pnpm test.integration`                                       | RLS, Better Auth and service tests against `mochi_test` (wipes it)  |
-| `pnpm build && pnpm test.e2e`                                 | HTTP end-to-end test against the built server                       |
-| `pnpm db:up` / `db:down` / `db:reset` / `db:logs`             | Local database                                                      |
-| `pnpm drizzle:generate` / `drizzle:migrate` / `drizzle:check` | Migrations (custom SQL: `drizzle-kit generate --custom --name=...`) |
+| Script                                                        | What it does                                                            |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `pnpm dev` / `pnpm build` / `pnpm serve`                      | Dev server / production build / run the built Fastify server            |
+| `pnpm lint`, `pnpm build.types`                               | ESLint, TypeScript                                                      |
+| `pnpm test.unit`                                              | Unit tests (no database)                                                |
+| `pnpm test.integration`                                       | RLS, Better Auth and service tests against `mochi_test` (wipes it)      |
+| `pnpm build && pnpm test.e2e`                                 | HTTP end-to-end test against the built server                           |
+| `pnpm test.coverage`                                          | All tests with coverage of `src/lib`                                    |
+| `pnpm test.mutation`                                          | Mutation tests of the modules with unit tests (Stryker, under a minute) |
+| `pnpm test.mutation.db`                                       | Mutation tests of the services; needs the database and `flock`          |
+| `pnpm db:up` / `db:down` / `db:reset` / `db:logs`             | Local database                                                          |
+| `pnpm drizzle:generate` / `drizzle:migrate` / `drizzle:check` | Migrations (custom SQL: `drizzle-kit generate --custom --name=...`)     |
 
 ## Containers
 

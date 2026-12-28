@@ -28,7 +28,7 @@ import {
   setJoinMode,
   transferOrganizer,
 } from "../../src/lib/services/wishlist";
-import { resetTestDb, testUrls } from "../helpers/db";
+import { pgResult, resetTestDb, testUrls } from "../helpers/db";
 
 const urls = testUrls();
 const { db, pool: appPool } = createDb(urls.app);
@@ -445,7 +445,7 @@ describe("a finished gift is read-only", () => {
     const changed = await withUserContext(db, owner, (tx) =>
       tx.execute(sql`update list_items set name = 'changed' where id = ${id}`),
     );
-    expect(changed.rowCount).toBe(0);
+    expect(pgResult(changed).rowCount).toBe(0);
     expect((await guestListView(db, anna, listId))!.finished).toContainEqual(expect.objectContaining({ id, name: "kept" }));
   });
 

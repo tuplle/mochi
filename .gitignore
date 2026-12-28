@@ -4,6 +4,8 @@
 /tmp
 *.tsbuildinfo
 coverage
+/reports
+.stryker-tmp
 
 # Dependencies and secrets
 node_modules

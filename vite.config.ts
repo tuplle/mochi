@@ -5,6 +5,7 @@
 import { qwikVite } from "@qwik.dev/core/optimizer";
 import { qwikRouter } from "@qwik.dev/router/vite";
 import { defineConfig, type UserConfig } from "vite";
+import { configDefaults } from "vitest/config";
 import pkg from "./package.json";
 import tailwindcss from "@tailwindcss/vite";
 type PkgDep = Record<string, string>;
@@ -45,6 +46,8 @@ export default defineConfig(({ command, mode }): UserConfig => {
     //         external: Object.keys(dependencies),
     //       }
     //     : undefined,
+    // an interrupted mutation run leaves a copy of the project behind, with its tests
+    test: { exclude: [...configDefaults.exclude, "**/.stryker-tmp/**"] },
     server: {
       headers: {
         // Don't cache the server response in dev mode
