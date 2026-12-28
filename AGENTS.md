@@ -218,6 +218,7 @@ An erased account must get nothing new: whatever writes about old data (finished
 | `docker-compose.yml`, `docker/postgres/init/` | Local PostgreSQL 18 and role bootstrap. |
 | `Dockerfile`, `.dockerignore` | App image and the `migrate` target. `.dockerignore` is an allow list: add new build inputs there. |
 | `.github/` | CI (lint, types, all tests, images, audit; actions pinned to commit SHAs) and Dependabot. |
+| `sonar-project.properties` | SonarQube Cloud analysis, run by the `sonar` job in CI (OIDC, no token; not for forks or Dependabot). Coverage is measured for `src/lib` only: tests of anything else need `--coverage.include` (`test.coverage`) and `sonar.coverage.exclusions` changed together. |
 | `docs/operations.md` | SQL for the operator (erasure on request, lost e-mail, sign-out, abuse). Change it with the tables and functions it names. |
 | `src/lib/db/` | `createDb`, `withUserContext`. |
 | `src/lib/auth.ts`, `auth.server.ts`, `mail.ts`, `session.ts`, `send-web-response.ts` | Better Auth config/factory, process-wide instance, Mailtrap sender (official `mailtrap` SDK; optional `MAILTRAP_SANDBOX_ID`), session helpers, Qwik cookie-safe response writer. |

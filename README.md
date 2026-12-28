@@ -61,6 +61,20 @@ and `CLIENT_IP_HEADER`.
 There is no admin interface. Erasing an account on request, signing people out and dealing with abuse are described in
 [docs/operations.md](docs/operations.md).
 
+## Code analysis
+
+CI sends the code and its test coverage to [SonarQube Cloud](https://sonarcloud.io) on every push to `main` and on pull
+requests from branches of this repository (not from forks or Dependabot). No token is stored: the job signs in with
+GitHub's identity token. Settings are in `sonar-project.properties`.
+
+One-time setup on sonarcloud.io:
+
+1. Sign in with GitHub and import the repository. The organization and project key must match
+   `sonar-project.properties`.
+2. In the project, **Administration > Analysis Method**: turn off Automatic Analysis, or the CI analysis fails.
+3. In the organization, **Administration > Organization settings > Analysis**: enable secretless analysis for GitHub
+   Actions.
+
 ## Contributing
 
 Bug reports and ideas are welcome as issues. Please open an issue before sending a pull request.
