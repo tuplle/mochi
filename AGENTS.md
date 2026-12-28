@@ -42,6 +42,8 @@ This must hold in every channel: database rows, API responses, network tab, sort
 
 The owner learns **who** chipped in (names only, for the social aspect), but **never the cost division or when**: only when the owner marks the item as received, as `metadata.contributors` of the owner-safe `item_received` event (names sorted alphabetically; `metadata.contributorIds` in the same order exists for account erasure only and is never sent to the owner). There is deliberately no "gifted" gate: an owner who marks an item received early to peek loses the item from the list for good, which is the agreed price.
 
+Accepted limit: with an equal split the owner can estimate what each person paid (price of their own wish / number of names). The app never shows it.
+
 Accepted limit: link sharing cannot stop an owner from opening their own link with a second e-mail address and joining as a guest. The owner sees the names of the people on the list, so family members can notice an unknown one.
 
 ### 2.2 Item lifecycle
@@ -55,9 +57,9 @@ Accepted limit: link sharing cannot stop an owner from opening their own link wi
 3. Organizer role is **transferable** to another pool member.
 4. The organizer **cannot leave** the pool without first choosing another member to take over (forced transfer). Leaving is `leave_pool(pool)` / `leave_list(list)`; a sole organizer leaving dissolves the pool and frees the item.
 5. **Un-reserve is allowed.** When the last person leaves the pool, the item returns to available and can be reserved again.
-6. Every pool member has a **contribution percentage**, so the cost division is explicit. Shares are in **%**, the total is **<= 100**, and only the **organizer** changes them:
-   - `auto` (default): the database keeps an equal split; n members get `trunc(100/n, 2)` and the **organizer takes the remainder** (3 members: 33.33 + 33.33 + 33.34).
-   - `manual`: a hand edit of any share switches the pool to manual. A new member starts with no share (NULL) until the organizer assigns one; a leaving member's share is simply freed. Switching the pool back to `auto` discards the manual shares.
+6. Every pool member has a **contribution percentage**, so the cost division is explicit. The split is **always equal** and nobody sets it by hand: n members get `trunc(100/n, 2)` and the **organizer takes the remainder** (3 members: 33.33 + 33.33 + 33.34). It is recalculated when somebody joins or leaves and when the organizer changes.
+   - Pool members see every member's percent and what it is of the wish price, also under "Finished gifts". The amount is not stored: `poolAmounts` rounds everybody down to cents and the organizer pays the rest, so the amounts add up to the price. No price, no amount.
+   - `split_mode = 'manual'` (hand-set shares) is switched off: `mochi_app` may not write `share_percentage` or `split_mode`. Column and triggers stay so that it can come back.
    - Guests outside the pool see the pool and its join mode, **not** its members or shares.
    - A received gift is history: nobody joins or leaves its pool, and its members keep seeing each other's names and shares ("Finished gifts"), also after one of them leaves the list. The owner can neither edit nor delete its wish (RLS on `list_items`).
 7. The owner cannot reserve or contribute on their own list. The backend must reject such calls regardless of what the UI shows, and the UI must not render those controls for the owner.
@@ -105,6 +107,7 @@ The hard problem is **cold start** (the app has no value until a list is shared)
 | Auth | **Better Auth** (Google, GitHub, e-mail magic link via Mailtrap) | Sessions in the DB. No Qwik integration exists, so `src/routes/api/auth/[...all]` and `plugin@auth.ts` are a thin hand-written wrapper. Same verified e-mail from another provider links to the existing user. |
 | Deployment | **Containers**: self-managed Kubernetes or GKE/Cloud Run, managed Postgres with normal pooled connections | Edge rejected: no persistent TCP connections, pooling complications, no benefit for a hobby app. |
 | UI | **Tailwind CSS 4 + daisyUI 5** (class-based components, no framework runtime) | Flowbite Qwik was dropped: it targets Qwik v1 (`@builder.io/qwik`) and does not work with Qwik v2. The daisyUI skill lives in `.agents/skills/daisyui/` and must be used when writing markup. |
+| Addresses | App: `https://app.mochi.gift`; presentation site: `https://mochi.gift` | The site on `mochi.gift` describes Mochi and links to the app; it is not built yet. |
 | JavaScript | **Required** in the browser | The app does not support or test use without JavaScript. |
 | Architecture | **One API/backend layer** with query-layer scoping **plus** Postgres RLS | Not separate services. |
 
@@ -123,7 +126,7 @@ Priority order for this app:
 2. **Side channels:** ordering, timestamps, counts, error messages (see 2.3 rule 8).
 3. **Invite tokens:** long random tokens, revocable, rate-limited lookups, one `list_shares` row per link.
 4. **Auth:** Better Auth does state/PKCE, the Origin check and the `callbackURL` allowlist; `advanced.disableOriginCheck: false` is set explicitly because Better Auth silently skips both checks when `NODE_ENV=test`. Only verified e-mails create users; provider tokens are discarded; magic-link tokens are stored hashed; minimal scopes. Better Auth's `/update-user` is disabled and a magic-link request may not carry a `name`: names are set only through `initialDisplayName` (new account) and `updateDisplayName`. Check every newly enabled Better Auth endpoint for what it lets a user write. **Anonymous-facing flows must go through `callAuth` (`src/lib/auth.ts`), never `auth.api.*`**: direct API calls skip the rate limiter (12 requests sent 12 e-mails in a test).
-5. **Money:** contributors see contribution details only for pools they belong to. **No real payment processing for gifts in v1**; contributions are bookkeeping ("marked as contributed"), which avoids PCI scope.
+5. **Money:** contributors see contribution details only for pools they belong to. **No real payment processing for gifts in v1**; the app only records each member's share (marking a contribution as paid is not built), which avoids PCI scope.
 6. **Web hygiene:** parameterized queries (Drizzle), CSRF protection, rate limiting on auth and reservation endpoints, HTTPS, secure cookie flags, dependency scanning (the Qwik ecosystem is young).
 7. **Logs and client address:** URLs carry share and sign-in tokens, so log them only through `safeUrl`. Errors from `withUserContext` carry the query text, code and message but no values: keep it that way. E-mails are printed to the log only with `NODE_ENV=development` (`pnpm dev`); anywhere else missing Mailtrap settings are an error. The limiter trusts `x-forwarded-for`, so anything handed to `auth.handler` goes through `withClientIp` or `callAuth`. Behind a proxy set `ORIGIN` and `CLIENT_IP_HEADER` (see `.env.example`).
 8. **Never `drizzle-kit push`:** it does not know the hand-written SQL and would drop every policy. Migrations only.
@@ -144,7 +147,7 @@ Priority order for this app:
 - Definer entry points for `mochi_app`: `accept_share_token(token)`, `mark_item_received(item)`, `remove_list_member(list, user)` (these two are the owner's only paths that touch reservations), `leave_pool(pool)`, `leave_list(list)`, `erase_my_account()`, `invite_by_email(list, email, token)`, `is_invitation_token(token)`. Deleting a wish or a list is a plain `DELETE`, editing one a plain `UPDATE`; triggers write the notices. Internal functions (`rebalance_pool_equal`, trigger functions) are not executable by any app role.
 - `mochi_app` has only the rights the app uses: no `INSERT` on `activity_events` (database functions write events), no `UPDATE`/`DELETE` on `reservations`, no `DELETE` on pools, contributions or requests; `UPDATE` is granted per column. Add a right only together with the code that needs it.
 - A trigger on `gift_contributions` locks its pool with `FOR NO KEY UPDATE`: `FOR UPDATE` conflicts with the foreign key check of the new row and two simultaneous joins deadlock.
-- An RLS policy sees the state at the start of the statement. Where a concurrent change matters, a trigger or function locks what it depends on and looks again; lock order is the `lists` row (`FOR KEY SHARE`), the `list_shares` row, then pool, then reservation (contribution rows always after their pool: `setShare` locks the pool first). Foreign key locks and cascades cannot follow that order, so `withUserContext` retries a deadlock victim; its callback must do database work only.
+- An RLS policy sees the state at the start of the statement. Where a concurrent change matters, a trigger or function locks what it depends on and looks again; lock order is the `lists` row (`FOR KEY SHARE`), the `list_shares` row, then pool, then reservation (contribution rows always after their pool). Foreign key locks and cascades cannot follow that order, so `withUserContext` retries a deadlock victim; its callback must do database work only.
 - Join `user_public_profiles` as `cross join lateral (select display_name from user_public_profiles where id = x offset 0)`: a plain join evaluates the view for every user in the database.
 - Every `pg` pool needs an `error` listener, or a database restart kills the process.
 - A query without a `WHERE` on an RLS table runs the policy on every row in the database: filter by the caller's ids (see `listMyLists`).
@@ -166,7 +169,7 @@ Tables (all UUID primary keys):
 - `list_items`: list_id, name, description, url, image_url, price, priority (NULL "nice to have", 1, 2), icon (NULL = gift; keys in `src/lib/wish-icons.ts`, checked by the database), is_cleared, cleared_at. Wishes are ordered by priority, then `created_at`: never by anything reservations could move.
 - `list_shares`: list_id, token (unique), user_id (nullable until claimed), invited_email, status (`pending`/`accepted`/`revoked`), can_reserve, accepted_at, revoked_at. Unique (list_id, user_id).
 - `reservations`: item_id, reserved_by, status (`active`/`cancelled`/`fulfilled`), cancelled_at. **Partial unique index: one `active` reservation per item.**
-- `gift_pools`: reservation_id (unique), organizer_id (`ON DELETE RESTRICT`), join_mode (`open`/`approval_required`), split_mode (`auto`/`manual`).
+- `gift_pools`: reservation_id (unique), organizer_id (`ON DELETE RESTRICT`), join_mode (`open`/`approval_required`), split_mode (`auto`; `manual` is switched off).
 - `join_requests`: pool_id, user_id, status (`pending`/`approved`/`declined`). Unique (pool_id, user_id).
 - `gift_contributions`: pool_id, contributor_id, share_percentage (nullable; CHECK 0 < x <= 100), status (`pending`/`confirmed`). Unique (pool_id, contributor_id).
 - `activity_events`: list_id, actor_id, item_id, event_type, visibility_scope, metadata (jsonb).
@@ -174,9 +177,9 @@ Tables (all UUID primary keys):
 
 Rules **not** expressible as DB constraints (all enforced in the database):
 - Sum of `share_percentage` per pool <= 100: **deferred constraint trigger** (checked at commit, pool row locked, so concurrent transactions cannot both pass).
-- Equal split in `auto` pools, the switch to `manual` on a hand edit, the remainder moving with the organizer role: **triggers** (`rebalance_pool_equal` and friends).
+- Equal split in `auto` pools, the remainder moving with the organizer role: **triggers** (`rebalance_pool_equal` and friends; the switch to `manual` on a hand edit is dormant).
 - The list owner can never be a guest of their own list: **trigger** on `list_shares`.
-- Organizer transfer only to a current pool member: **RLS `WITH CHECK`**. Members cannot change shares; the organizer cannot re-assign a contribution row (column-level `UPDATE` grant).
+- Organizer transfer only to a current pool member: **RLS `WITH CHECK`**. Nobody changes shares and no contribution row can be re-assigned (no `UPDATE` grant on `gift_contributions`).
 - "Organizer cannot leave without transferring", "last member leaves -> reservation cancelled, item available": `leave_pool` / `leave_list`.
 
 An erased account must get nothing new: whatever writes about old data (finished gifts) skips users with `email_verified = false`. Account deletion is `erase_my_account()`, never a `DELETE` on `users` (Better Auth's `deleteUser` stays disabled): the row is kept as "Deleted user" so finished gifts still make sense. A new table or column holding personal data must be added both there and in `exportAccount` (`src/lib/services/account.ts`).
@@ -200,6 +203,7 @@ An erased account must get nothing new: whatever writes about old data (finished
 | `drizzle/schema.ts` | Drizzle tables, enums, indexes (source of truth). |
 | `drizzle/migrations/*_init` | Generated from `schema.ts`: tables, enums, indexes, checks. |
 | `drizzle/migrations/*_rules` | Hand-written, everything Drizzle cannot generate: functions (RLS helpers, access functions, anonymous view), RLS policies, `user_public_profiles`, triggers (pool split, activity feed, notices), grants. |
+| `src/lib/pool-amounts.ts` | What each pool member's share is of the wish price (whole cents, the organizer takes the rest). |
 | `src/components/celebration.tsx` | Who gave the gift, shown to the owner right after "I received it". |
 | `src/components/wish-text.tsx` | Name, link, priority, price and note of a wish, the same in the owner, guest and visitor views. |
 | `src/components/wish-icon.tsx`, `priority.tsx`, `event-date.tsx` | Icon tile, priority badge and choice, list date (formatted in UTC so server and browser agree). |

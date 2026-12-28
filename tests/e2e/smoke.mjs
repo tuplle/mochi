@@ -380,7 +380,7 @@ try {
   await guest.act(listPath, { cmd: "reserve", itemId: bikeId });
   page = (await guest.get(listPath)).text;
   check("guest now organizes the gift", page.includes("You are organizing this gift"));
-  check("guest sees own share of 100 %", page.includes('value="100"'));
+  check("guest sees own share of 100 % and the whole price", page.includes("100 % · €499.00"));
 
   console.log("## pool forms");
   /** the value of the hidden field `name` in the first form on the list page that contains `near` */
@@ -404,13 +404,25 @@ try {
   const gus = await newGuest("gus");
   const poolId = await field(gus, "poolId");
   await gus.act(listPath, { cmd: "joinPool", poolId });
-  check("join an open pool: 50 % each", (await gus.get(listPath)).text.includes("50 %"));
+  const halves = (html) => html.split("50 % · €249.50").length - 1;
+  check("join an open pool: half each, in percent and euros", halves((await gus.get(listPath)).text) === 2);
 
-  const gusId = await field(guest, "userId", "Share of gus");
-  await guest.act(listPath, { cmd: "share", poolId, userId: gusId, percent: "20" });
-  check("organizer sets a share", (await gus.get(listPath)).text.includes("20 %"));
-  await guest.act(listPath, { cmd: "splitMode", poolId, mode: "auto" });
-  check("organizer splits equally again", (await gus.get(listPath)).text.includes("50 %"));
+  /** the user id behind a name in the organizer's "new organizer" list */
+  const memberId = async (client, name) => {
+    const html = (await client.get(listPath)).text;
+    const hit = html.match(new RegExp(`<option[^>]*value="([0-9a-f-]{36})"[^>]*>\\s*${name}-\\d+`));
+    if (!hit) throw new Error(`no member ${name} to hand over to`);
+    return hit[1];
+  };
+  const gusId = await memberId(guest, "gus");
+  for (const forged of [
+    { cmd: "share", poolId, userId: gusId, percent: "20" },
+    { cmd: "splitMode", poolId, mode: "manual" },
+  ]) {
+    const answer = await guest.act(listPath, forged);
+    check(`nobody sets shares by hand: ${forged.cmd} is refused`, answer.text.includes("Unknown action."));
+  }
+  check("and the split is still equal", halves((await gus.get(listPath)).text) === 2);
   await guest.act(listPath, { cmd: "joinMode", poolId, mode: "approval_required" });
 
   const hana = await newGuest("hana");
@@ -433,7 +445,7 @@ try {
 
   await guest.act(listPath, { cmd: "transfer", poolId, userId: gusId });
   check("organizer hands the gift over", (await gus.get(listPath)).text.includes("You are organizing this gift"));
-  await gus.act(listPath, { cmd: "transfer", poolId, userId: await field(gus, "userId", "Share of gita") });
+  await gus.act(listPath, { cmd: "transfer", poolId, userId: await memberId(gus, "gita") });
   check("and back", (await guest.get(listPath)).text.includes("You are organizing this gift"));
 
   console.log("## confirmations");
@@ -442,7 +454,10 @@ try {
   const ownerPage = (await owner.get(listPath)).text;
   for (const cmd of ["receive", "removeItem", "revokeLink", "removeMember"])
     check(`owner: ${cmd} asks first`, confirmed(ownerPage, cmd));
-  check("share input validates in the browser", /<input(?=[^>]*name="percent")[^>]*pattern=/.test(guestPage));
+  check(
+    "the organizer has nothing to type a share into",
+    guestPage.includes("Shares are split equally.") && !/name="percent"|Split equally again/.test(guestPage),
+  );
   check("wish name cannot be only spaces", /<input(?=[^>]*name="name")[^>]*pattern=/.test(ownerPage));
 
   check(
@@ -489,6 +504,9 @@ try {
   check("a faded toast does not swallow clicks", /class="toast [^"]*pointer-events-none/.test(attempt.text));
 
   console.log("## received gift");
+  // two givers, so that an amount (half the price) differs from the price the owner knows
+  await guest.act(listPath, { cmd: "joinMode", poolId, mode: "open" });
+  await ivo.act(listPath, { cmd: "joinPool", poolId });
   const unwrapped = await owner.act(listPath, { cmd: "receive", itemId: bikeId });
   const dialog = unwrapped.text.match(/<dialog[^>]* open[\s\S]*?<\/dialog>/)?.[0] ?? "";
   check("the givers are celebrated right away", dialog.includes("Gifted with love by") && /gita-\d+/.test(dialog));
@@ -497,7 +515,10 @@ try {
     "owner sees 'Received gifts' with the contributor's name",
     rec.includes("Received gifts") && /From gita-\d+/.test(rec),
   );
-  check("contributor shares are not shown to the owner", !/\d\d(\.\d+)?\s?%/.test(rec));
+  check("both givers are named", /From gita-\d+, ivo-\d+/.test(rec));
+  check("contributor shares are not shown to the owner", !/\d\d(\.\d+)?\s?%/.test(rec) && !/\d\d\s?%/.test(dialog));
+  check("nor what each of them paid", !/249\.50/.test(rec) && !/249\.50/.test(unwrapped.text));
+  check("the givers still see the split of the finished gift", halves((await ivo.get(listPath)).text) === 2);
 
   console.log("## display name");
   const card = "How should we call you?";

@@ -26,8 +26,6 @@ import {
   removeMember,
   reserveItem,
   setJoinMode,
-  setShare,
-  setSplitMode,
   transferOrganizer,
 } from "../../src/lib/services/wishlist";
 import { resetTestDb, testUrls } from "../helpers/db";
@@ -280,11 +278,6 @@ describe("bad input", () => {
     await addItem(db, owner, listId, { name: "no price", price: "" });
   });
 
-  it("a share that rounds to zero is an error, not a crash", async () => {
-    const id = await item("tiny share");
-    await reserveItem(db, anna, id);
-    await expect(setShare(db, anna, await poolOf(id), anna, "0.001")).rejects.toBeInstanceOf(UserError);
-  });
 });
 
 describe("removing a member while they are busy", () => {
@@ -370,8 +363,7 @@ describe("the organizer is always a member", () => {
   });
 
   it("no pool without members when the heir leaves during a removal", async () => {
-    const { a, b, id, poolId } = await pair("heir leaves");
-    await setShare(db, a, poolId, b, "20"); // manual split: leaving does not rebalance
+    const { a, b, id } = await pair("heir leaves");
     await during(b, (tx) => tx.query("select leave_list($1)", [listId]), () => removeMember(db, owner, listId, a));
     expect((await poolState(id)).filter((p) => p.status === "active")).toEqual([]);
   });
@@ -435,7 +427,6 @@ describe("a finished gift is read-only", () => {
   it("the former organizer cannot rewrite it", async () => {
     const { other, id, poolId } = await finishedPool("rewrite");
     await markItemReceived(db, owner, id);
-    await expect(setShare(db, anna, poolId, other, "1")).rejects.toBeInstanceOf(UserError);
     await expect(setJoinMode(db, anna, poolId, "approval_required")).rejects.toBeInstanceOf(UserError);
     await expect(transferOrganizer(db, anna, poolId, other)).rejects.toBeInstanceOf(UserError);
     const state = await admin.query(
@@ -511,29 +502,6 @@ describe("something disappears under the caller", () => {
     expect(outcome).toBe("UserError");
   });
 
-  it("setting the share of someone who is leaving does not deadlock", async () => {
-    const id = await item("share while leaving");
-    await reserveItem(db, anna, id);
-    const poolId = await poolOf(id);
-    await joinPool(db, ben, poolId);
-    // the two steps of leave_pool, with the organizer's edit arriving in between
-    const leaving = await admin.connect();
-    await leaving.query("begin");
-    await leaving.query("select 1 from gift_pools where id = $1 for update", [poolId]);
-    const editing = setShare(db, anna, poolId, ben, "20").then(
-      () => "ok",
-      (e: Error) => e.name,
-    );
-    await sleep(200);
-    const left = await leaving.query("delete from gift_contributions where pool_id = $1 and contributor_id = $2", [poolId, ben]).then(
-      () => "ok",
-      (e: { code?: string }) => e.code,
-    );
-    await leaving.query("commit");
-    leaving.release();
-    // no deadlock: the leaver got through, and the organizer is told that nothing changed
-    expect([left, await editing]).toEqual(["ok", "UserError"]);
-  });
 });
 
 describe("a deadlock", () => {
@@ -564,14 +532,12 @@ describe("an organizer command that changes nothing", () => {
     for (const stale of [
       () => transferOrganizer(db, anna, poolId, cleo),
       () => setJoinMode(db, anna, poolId, "open"),
-      () => setSplitMode(db, anna, poolId, "manual"),
-      () => setShare(db, anna, poolId, cleo, "10"),
       () => decideJoinRequest(db, anna, request.id, true),
     ]) {
       await expect(stale()).rejects.toBeInstanceOf(UserError);
     }
     expect((await poolState(id))[0].organizer).toBe(ben);
-    expect((await view(ben, id)).reservation).toMatchObject({ joinMode: "approval_required", splitMode: "auto", requests: [{ id: request.id }] });
+    expect((await view(ben, id)).reservation).toMatchObject({ joinMode: "approval_required", requests: [{ id: request.id }] });
   });
 });
 

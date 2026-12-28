@@ -22,6 +22,7 @@ import {
   type GuestItem,
   type GuestListView,
   type OwnerListView,
+  type PoolMember,
 } from "~/lib/services/wishlist";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -386,9 +387,7 @@ const GuestView = component$<{ view: GuestListView; command: CommandAction }>(({
                   <div>
                     <div class="font-medium">{f.name}</div>
                     <div class="text-sm opacity-70">
-                      {f.members
-                        .map((m) => `${m.name}: ${m.share === null ? "share not set" : `${m.share} %`}`)
-                        .join(", ")}
+                      {f.members.map((m) => `${m.name}: ${splitLabel(m)}`).join(", ")}
                     </div>
                   </div>
                 </li>
@@ -497,48 +496,14 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
                     <span>
                       {m.name} {m.isOrganizer && <span class="badge badge-sm">organizer</span>}
                     </span>
-                    <span class="flex items-center gap-2">
-                      {r.role === "organizer" ? (
-                        <Form action={command} class="join">
-                          <input type="hidden" name="cmd" value="share" />
-                          <input type="hidden" name="poolId" value={r.poolId} />
-                          <input type="hidden" name="userId" value={m.userId} />
-                          <input
-                            class="input input-sm join-item w-20"
-                            type="text"
-                            name="percent"
-                            inputMode="decimal"
-                            required
-                            pattern="\s*(100([.,]0{1,2})?|\d{1,2}([.,]\d{1,2})?)\s*"
-                            title="A number up to 100, for example 33.5"
-                            value={m.share === null ? "" : String(m.share)}
-                            placeholder="%"
-                            aria-label={`Share of ${m.name} in percent`}
-                          />
-                          <button class="btn btn-sm join-item">Set</button>
-                        </Form>
-                      ) : (
-                        <span>{m.share === null ? "share not set yet" : `${m.share} %`}</span>
-                      )}
-                    </span>
+                    <span class="ml-auto">{splitLabel(m)}</span>
                   </li>
                 ))}
               </ul>
 
               {r.role === "organizer" && (
                 <div class="border-base-300 flex flex-col gap-2 border-t pt-3">
-                  <div class="flex flex-wrap items-center gap-2 text-sm">
-                    <span>Shares: {r.splitMode === "auto" ? "split equally" : "set by hand"}</span>
-                    {r.splitMode === "manual" && (
-                      <PoolMode
-                        command={command}
-                        cmd="splitMode"
-                        poolId={r.poolId}
-                        mode="auto"
-                        label="Split equally again"
-                      />
-                    )}
-                  </div>
+                  <span class="text-sm">Shares are split equally.</span>
                   <div class="flex flex-wrap items-center gap-2 text-sm">
                     <span>
                       Joining: {r.joinMode === "open" ? "open to everyone on the list" : "needs your approval"}
@@ -593,6 +558,12 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
     );
   },
 );
+
+/** "33.33 % · €166.31"; the amount only when the wish has a price. */
+const splitLabel = (m: PoolMember) => {
+  if (m.share === null) return "share not set";
+  return m.amount === null ? `${m.share} %` : `${m.share} % · €${m.amount}`;
+};
 
 const PoolButton = component$<{
   command: CommandAction;

@@ -16,8 +16,6 @@ import {
   reserveItem,
   revokeShareLink,
   setJoinMode,
-  setShare,
-  setSplitMode,
   transferOrganizer,
   updateItem,
   updateList,
@@ -114,12 +112,6 @@ export async function runCommand(db: Db, userId: string, form: Form, mailing?: M
           text(form, "poolId"),
           oneOf(text(form, "mode"), ["open", "approval_required"] as const),
         );
-        return { ok: true };
-      case "splitMode":
-        await setSplitMode(db, userId, text(form, "poolId"), oneOf(text(form, "mode"), ["auto", "manual"] as const));
-        return { ok: true };
-      case "share":
-        await setShare(db, userId, text(form, "poolId"), text(form, "userId"), form.percent);
         return { ok: true };
       case "decide":
         await decideJoinRequest(db, userId, text(form, "requestId"), text(form, "decision") === "approve");

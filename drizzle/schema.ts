@@ -35,7 +35,8 @@ export const reservationStatusEnum = pgEnum("reservation_status", ["active", "ca
 
 export const joinModeEnum = pgEnum("join_mode", ["open", "approval_required"]);
 
-// `auto`: equal split maintained by the database; `manual`: only the organizer sets the shares.
+// `auto`: equal split maintained by the database. `manual` (hand-set shares) is switched off
+// for now: the application has no right to set it.
 export const poolSplitModeEnum = pgEnum("pool_split_mode", ["auto", "manual"]);
 
 export const joinRequestStatusEnum = pgEnum("join_request_status", ["pending", "approved", "declined"]);
@@ -312,7 +313,7 @@ export const giftContributions = pgTable(
     contributorId: uuid("contributor_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
-    // NULL = the organizer has not assigned a share yet (manual split mode).
+    // NULL only until the split trigger runs, or in a finished gift that was split by hand.
     sharePercentage: numeric("share_percentage", {
       precision: 5,
       scale: 2,

@@ -300,44 +300,43 @@ describe("gift pool: split, joining, organizer, leaving", () => {
     expect(Object.values(s3).reduce((a, b) => (a ?? 0) + (b ?? 0), 0)).toBeCloseTo(100, 5);
   });
 
-  it("members cannot change shares, and the organizer cannot re-assign a row to someone else", async () => {
-    await q(id.g2, `update gift_contributions set share_percentage = 90 where contributor_id = '${id.g2}'`);
-    expect(await shares(id.g2)).toEqual({ [id.g1]: 33.34, [id.g2]: 33.33, [id.g3]: 33.33 });
-    expect((await poolMode(id.g2)).split_mode).toBe("auto");
+  it("the organizer cannot re-assign a row to someone else", async () => {
     expect(
       await failure(q(id.g1, `update gift_contributions set contributor_id = '${id.g4}' where contributor_id = '${id.g3}'`)),
     ).toMatch(/permission denied/);
   });
 
-  it("editing a share by hand switches the pool to manual; the others keep their values", async () => {
-    await q(id.g1, `update gift_contributions set share_percentage = 20 where contributor_id = '${id.g3}'`);
-    expect((await poolMode(id.g1)).split_mode).toBe("manual");
-    expect(await shares(id.g1)).toEqual({ [id.g1]: 33.34, [id.g2]: 33.33, [id.g3]: 20 });
-    await q(id.g1, `update gift_contributions set share_percentage = 30 where contributor_id = '${id.g2}'`);
-    await q(id.g1, `update gift_contributions set share_percentage = 50 where contributor_id = '${id.g1}'`);
-    expect(await shares(id.g1)).toEqual({ [id.g1]: 50, [id.g2]: 30, [id.g3]: 20 });
+  it("nobody sets shares by hand, not even the organizer", async () => {
+    for (const change of [
+      `update gift_contributions set share_percentage = 20 where contributor_id = '${id.g3}'`,
+      `update gift_contributions set status = 'confirmed' where contributor_id = '${id.g3}'`,
+      `update gift_pools set split_mode = 'manual' where id = '${poolId}'`,
+    ]) {
+      expect(await failure(q(id.g1, change)), change).toMatch(/permission denied/);
+    }
+    expect(await shares(id.g1)).toEqual({ [id.g1]: 33.34, [id.g2]: 33.33, [id.g3]: 33.33 });
+    expect((await poolMode(id.g1)).split_mode).toBe("auto");
+    // nor may a new pool start in manual mode (refused before the row is even looked at)
+    expect(
+      await failure(
+        q(id.g1, `insert into gift_pools (reservation_id, organizer_id, split_mode) values ('${randomUUID()}','${id.g1}','manual')`),
+      ),
+    ).toMatch(/permission denied/);
   });
 
   it("the total can never exceed 100 (checked at commit)", async () => {
+    // no application role can write a share, so the schema owner tries it
     expect(
-      await failure(q(id.g1, `update gift_contributions set share_percentage = 40 where contributor_id = '${id.g2}'`)),
+      await failure(owner.query("update gift_contributions set share_percentage = 90 where contributor_id = $1", [id.g2])),
     ).toMatch(/must not exceed 100/);
-    expect(await shares(id.g1)).toEqual({ [id.g1]: 50, [id.g2]: 30, [id.g3]: 20 });
+    expect(await shares(id.g1)).toEqual({ [id.g1]: 33.34, [id.g2]: 33.33, [id.g3]: 33.33 });
+    expect((await poolMode(id.g1)).split_mode).toBe("auto");
   });
 
-  it("in manual mode a new member joins without a share and nobody else changes", async () => {
+  it("a fourth member joins: everybody pays the same", async () => {
     await q(id.g1, `update gift_pools set join_mode = 'open' where id = '${poolId}'`);
     await q(id.g4, `insert into gift_contributions (pool_id, contributor_id) values ('${poolId}','${id.g4}')`);
-    expect(await shares(id.g4)).toEqual({ [id.g1]: 50, [id.g2]: 30, [id.g3]: 20, [id.g4]: null });
-    // the organizer makes room and assigns the new member's share
-    await q(id.g1, `update gift_contributions set share_percentage = 10 where contributor_id = '${id.g3}'`);
-    await q(id.g1, `update gift_contributions set share_percentage = 10 where contributor_id = '${id.g4}'`);
-    expect(await shares(id.g1)).toEqual({ [id.g1]: 50, [id.g2]: 30, [id.g3]: 10, [id.g4]: 10 });
-  });
-
-  it("switching back to auto discards the manual shares", async () => {
-    await q(id.g1, `update gift_pools set split_mode = 'auto' where id = '${poolId}'`);
-    expect(await shares(id.g1)).toEqual({ [id.g1]: 25, [id.g2]: 25, [id.g3]: 25, [id.g4]: 25 });
+    expect(await shares(id.g4)).toEqual({ [id.g1]: 25, [id.g2]: 25, [id.g3]: 25, [id.g4]: 25 });
   });
 
   it("leaving a list drops the pool membership and the auto split follows; the organizer cannot leave first", async () => {
@@ -362,13 +361,9 @@ describe("gift pool: split, joining, organizer, leaving", () => {
     expect((await poolMode(id.g1)).join_mode).toBe("open");
   });
 
-  it("leaving a manual pool frees the share without touching the others", async () => {
-    await q(id.g2, `update gift_contributions set share_percentage = 30 where contributor_id = '${id.g3}'`);
-    await q(id.g2, `update gift_contributions set share_percentage = 30 where contributor_id = '${id.g1}'`);
-    await q(id.g2, `update gift_contributions set share_percentage = 40 where contributor_id = '${id.g2}'`);
+  it("a member leaving the pool splits it equally again", async () => {
     await q(id.g3, `select leave_pool('${poolId}')`);
-    expect(await shares(id.g1)).toEqual({ [id.g1]: 30, [id.g2]: 40 }); // total 70: the freed 30 is simply unassigned
-    expect((await poolMode(id.g1)).split_mode).toBe("manual");
+    expect(await shares(id.g1)).toEqual({ [id.g1]: 50, [id.g2]: 50 });
   });
 
   it("the organizer cannot leave while others remain; non-members cannot leave a pool", async () => {

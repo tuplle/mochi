@@ -28,14 +28,16 @@ import {
   reserveItem,
   revokeShareLink,
   setJoinMode,
-  setShare,
-  setSplitMode,
+  transferOrganizer,
 } from "../../src/lib/services/wishlist";
+import { exportAccount } from "../../src/lib/services/account";
+import { activityFeed } from "../../src/lib/services/activity";
 import { resetTestDb, testUrls } from "../helpers/db";
 
 const urls = testUrls();
 const { db, pool: appPool } = createDb(urls.app);
 const admin = new Pool({ connectionString: urls.migrator });
+const authPool = new Pool({ connectionString: urls.auth });
 
 const user = {
   owner: randomUUID(),
@@ -79,6 +81,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await appPool.end();
   await admin.end();
+  await authPool.end();
 });
 
 describe("input cleaning", () => {
@@ -176,8 +179,8 @@ describe("owner blindness in the services", () => {
 describe("reserving and pools (guest view)", () => {
   it("the reserver is the organizer with the whole pool; others see only that it is reserved", async () => {
     const anna = (await guestListView(db, user.anna, listId))!.items[0].reservation!;
-    expect(anna).toMatchObject({ role: "organizer", joinMode: "open", splitMode: "auto" });
-    expect(anna.members).toEqual([{ userId: user.anna, name: "Anna Guest", share: 100, isOrganizer: true }]);
+    expect(anna).toMatchObject({ role: "organizer", joinMode: "open" });
+    expect(anna.members).toEqual([{ userId: user.anna, name: "Anna Guest", share: 100, amount: "299.00", isOrganizer: true }]);
 
     const ben = (await guestListView(db, user.ben, listId))!.items[0].reservation!;
     expect(ben).toMatchObject({ role: null, members: null, requests: [] }); // no member names or shares for non-members
@@ -192,9 +195,9 @@ describe("reserving and pools (guest view)", () => {
     const poolId = (await guestListView(db, user.ben, listId))!.items[0].reservation!.poolId;
     expect(await joinPool(db, user.ben, poolId)).toBe("joined");
     const members = (await guestListView(db, user.ben, listId))!.items[0].reservation!.members!;
-    expect(members.map((m) => [m.name, m.share, m.isOrganizer])).toEqual([
-      ["Anna Guest", 50, true],
-      ["Ben Guest", 50, false],
+    expect(members.map((m) => [m.name, m.share, m.amount, m.isOrganizer])).toEqual([
+      ["Anna Guest", 50, "149.50", true],
+      ["Ben Guest", 50, "149.50", false],
     ]);
   });
 
@@ -216,22 +219,23 @@ describe("reserving and pools (guest view)", () => {
     expect(members.map((m) => m.share)).toEqual([33.34, 33.33, 33.33]);
   });
 
-  it("only the organizer sets shares; a hand edit switches to manual", async () => {
+  it("the rest of the percent and of the price goes to whoever organizes", async () => {
     const poolId = (await guestListView(db, user.anna, listId))!.items[0].reservation!.poolId;
-    expect(await failure(setShare(db, user.ben, poolId, user.ben, "90"))).toBeInstanceOf(UserError); // not the organizer
-    expect((await guestListView(db, user.ben, listId))!.items[0].reservation!.splitMode).toBe("auto");
+    const split = async (as: string) =>
+      (await guestListView(db, as, listId))!.items[0].reservation!.members!.map((m) => [m.name, m.share, m.amount]);
+    expect(await split(user.cleo)).toEqual([
+      ["Anna Guest", 33.34, "99.70"],
+      ["Ben Guest", 33.33, "99.65"],
+      ["Cleo Guest", 33.33, "99.65"],
+    ]);
 
-    await setShare(db, user.anna, poolId, user.cleo, "20");
-    const r = (await guestListView(db, user.anna, listId))!.items[0].reservation!;
-    expect(r.splitMode).toBe("manual");
-    expect(r.members!.map((m) => m.share)).toEqual([33.34, 33.33, 20]);
-    expect(await failure(setShare(db, user.anna, poolId, user.ben, "95"))).toMatchObject({
-      message: "The shares of a pool cannot add up to more than 100 %.",
-    });
-    expect(await failure(setShare(db, user.anna, poolId, user.ben, "0"))).toBeInstanceOf(UserError);
-
-    await setSplitMode(db, user.anna, poolId, "auto"); // back to the equal split
-    expect((await guestListView(db, user.anna, listId))!.items[0].reservation!.members!.map((m) => m.share)).toEqual([33.34, 33.33, 33.33]);
+    await transferOrganizer(db, user.anna, poolId, user.ben);
+    expect(await split(user.cleo)).toEqual([
+      ["Ben Guest", 33.34, "99.70"],
+      ["Anna Guest", 33.33, "99.65"],
+      ["Cleo Guest", 33.33, "99.65"],
+    ]);
+    await transferOrganizer(db, user.ben, poolId, user.anna);
   });
 
   it("the organizer cannot leave while others remain; a member can", async () => {
@@ -244,15 +248,29 @@ describe("reserving and pools (guest view)", () => {
 
 describe("received gifts", () => {
   it("clears the item, tells the owner who contributed, and hides it from guests", async () => {
-    await markItemReceived(db, user.owner, ids.bike);
+    const gift = await markItemReceived(db, user.owner, ids.bike);
+    expect(Object.keys(gift).sort()).toEqual(["contributors", "itemId", "name"]);
 
     const owner = await ownerListView(db, user.owner, listId);
     expect(owner!.items.map((i) => i.name)).toEqual(["Book"]);
     expect(owner!.received).toMatchObject([{ id: ids.bike, name: "Bike", contributors: ["Anna Guest", "Ben Guest"] }]);
-    expect(JSON.stringify(owner)).not.toMatch(/share|percent|\d{2}\.\d{2}%/);
+    // names only, in every place the owner can look: no share and no amount (299.00 / 2)
+    expect(Object.keys(owner!.received[0]).sort()).toEqual(["clearedAt", "contributors", "icon", "id", "name"]);
+    const everything = JSON.stringify([
+      gift,
+      owner,
+      await activityFeed(db, user.owner),
+      await exportAccount(db, authPool, user.owner),
+    ]);
+    // feed entries always have a `share` field; the owner's must be empty
+    expect(everything).not.toMatch(/sharePercent|"share":(?!null)|amount|percent|149\.5/);
 
     const guest = await guestListView(db, user.ben, listId);
     expect(guest!.items.map((i) => i.name)).toEqual(["Book"]);
+    expect(guest!.finished[0].members.map((m) => [m.name, m.share, m.amount])).toEqual([
+      ["Anna Guest", 50, "149.50"],
+      ["Ben Guest", 50, "149.50"],
+    ]);
     expect(await failure(markItemReceived(db, user.anna, ids.book))).toBeInstanceOf(UserError);
   });
 });

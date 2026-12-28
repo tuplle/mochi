@@ -12,6 +12,7 @@ import { sql, type SQL } from "drizzle-orm";
 import type { Db } from "../db/client";
 import { withUserContext } from "../db/context";
 import type { MailSender } from "../mail";
+import { poolAmounts } from "../pool-amounts";
 import { cleanIcon } from "../wish-icons";
 
 type Row = Record<string, unknown>;
@@ -40,8 +41,6 @@ function translate(e: unknown): never {
   if (code === "23503") throw new UserError("That is no longer there.");
   if (code === "42501" || /row-level security/.test(message)) throw new UserError("You are not allowed to do that.");
   if (code === "P0001" || code === "P0002") throw new UserError(message);
-  if (code === "23514" && /exceed 100/.test(message))
-    throw new UserError("The shares of a pool cannot add up to more than 100 %.");
   throw e;
 }
 
@@ -563,6 +562,8 @@ export interface PoolMember {
   userId: string;
   name: string;
   share: number | null;
+  /** What `share` is of the price, see `poolAmounts`; null when the wish has no price. */
+  amount: string | null;
   isOrganizer: boolean;
 }
 export interface PoolRequest {
@@ -582,7 +583,6 @@ export interface GuestItem {
   reservation: null | {
     poolId: string;
     joinMode: "open" | "approval_required";
-    splitMode: "auto" | "manual";
     role: "organizer" | "member" | null;
     hasPendingRequest: boolean;
     /** The organizer approved the request: the guest can now join. */
@@ -630,7 +630,6 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
       priority: number | null;
       pool_id: string | null;
       join_mode: "open" | "approval_required" | null;
-      split_mode: "auto" | "manual" | null;
       is_organizer: boolean | null;
       is_member: boolean | null;
       has_request: boolean | null;
@@ -639,7 +638,7 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
     }>(
       await tx.execute(sql`
         select i.id, i.name, i.description, i.url, i.price::text as price, i.icon, i.priority,
-               p.id as pool_id, p.join_mode, p.split_mode,
+               p.id as pool_id, p.join_mode,
                p.organizer_id = ${userId} as is_organizer,
                exists (select 1 from gift_contributions c where c.pool_id = p.id and c.contributor_id = ${userId}) as is_member,
                exists (select 1 from join_requests jr where jr.pool_id = p.id and jr.user_id = ${userId} and jr.status = 'pending') as has_request,
@@ -652,9 +651,9 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
         order by i.priority desc nulls last, i.created_at, i.id`),
     );
 
-    const finished = rows<{ id: string; name: string; pool_id: string }>(
+    const finished = rows<{ id: string; name: string; price: string | null; pool_id: string }>(
       await tx.execute(sql`
-        select i.id, i.name, p.id as pool_id
+        select i.id, i.name, i.price::text as price, p.id as pool_id
         from list_items i
         join reservations r on r.item_id = i.id and r.status = 'fulfilled'
         join gift_pools p on p.reservation_id = r.id
@@ -667,7 +666,7 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
       ...items.filter((i) => i.pool_id && i.is_member).map((i) => i.pool_id as string),
       ...finished.map((f) => f.pool_id),
     ];
-    const members = new Map<string, PoolMember[]>();
+    const members = new Map<string, Omit<PoolMember, "amount">[]>();
     const requests = new Map<string, PoolRequest[]>();
     if (memberPools.length > 0) {
       const poolIds = sql.join(
@@ -710,6 +709,12 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
       }
     }
 
+    const priced = (poolId: string, price: string | null): PoolMember[] => {
+      const pool = members.get(poolId) ?? [];
+      const amounts = poolAmounts(price, pool);
+      return pool.map((m, i) => ({ ...m, amount: amounts[i] }));
+    };
+
     return {
       list: {
         id: list.id,
@@ -731,17 +736,16 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
           ? {
               poolId: i.pool_id,
               joinMode: i.join_mode!,
-              splitMode: i.split_mode!,
               role: i.is_organizer ? "organizer" : i.is_member ? "member" : null,
               hasPendingRequest: !!i.has_request,
               hasApprovedRequest: !!i.has_approved,
               hasDeclinedRequest: !!i.has_declined,
-              members: i.is_member ? (members.get(i.pool_id) ?? []) : null,
+              members: i.is_member ? priced(i.pool_id, i.price) : null,
               requests: i.is_organizer ? (requests.get(i.pool_id) ?? []) : [],
             }
           : null,
       })),
-      finished: finished.map((f) => ({ id: f.id, name: f.name, members: members.get(f.pool_id) ?? [] })),
+      finished: finished.map((f) => ({ id: f.id, name: f.name, members: priced(f.pool_id, f.price) })),
     };
   });
 }
@@ -790,11 +794,8 @@ export async function leavePool(db: Db, userId: string, poolId: string): Promise
 // ---- organizer controls (RLS lets only the organizer through) ----
 
 /** RLS hides the row from whoever is not the organizer (any more): nothing happens, without an error. */
-async function organizerUpdate(db: Db, userId: string, update: SQL, lock?: SQL): Promise<void> {
-  const changed = await withUserContext(db, userId, async (tx) => {
-    if (lock) await tx.execute(lock);
-    return rows(await tx.execute(update));
-  }).catch(translate);
+async function organizerUpdate(db: Db, userId: string, update: SQL): Promise<void> {
+  const changed = await withUserContext(db, userId, async (tx) => rows(await tx.execute(update))).catch(translate);
   if (changed.length === 0)
     throw new UserError("Nothing changed. The gift may have a new organizer, or somebody has left.");
 }
@@ -806,30 +807,6 @@ export async function setJoinMode(
   mode: "open" | "approval_required",
 ): Promise<void> {
   await organizerUpdate(db, userId, sql`update gift_pools set join_mode = ${mode} where id = ${poolId} returning id`);
-}
-
-export async function setSplitMode(db: Db, userId: string, poolId: string, mode: "auto" | "manual"): Promise<void> {
-  await organizerUpdate(db, userId, sql`update gift_pools set split_mode = ${mode} where id = ${poolId} returning id`);
-}
-
-export async function setShare(
-  db: Db,
-  userId: string,
-  poolId: string,
-  contributorId: string,
-  percent: unknown,
-): Promise<void> {
-  const raw = typeof percent === "string" ? Number(percent.replace(",", ".")) : Number(percent);
-  const value = Math.round(raw * 100) / 100; // the column has two decimals
-  if (!Number.isFinite(value) || value <= 0 || value > 100) throw new UserError("A share must be between 0 and 100 %.");
-  await organizerUpdate(
-    db,
-    userId,
-    sql`update gift_contributions set share_percentage = ${value.toFixed(2)}
-        where pool_id = ${poolId} and contributor_id = ${contributorId} returning id`,
-    // pool before contribution, the order leave_pool uses: the other way round deadlocks
-    sql`select 1 from gift_pools where id = ${poolId} for no key update`,
-  );
 }
 
 export async function transferOrganizer(db: Db, userId: string, poolId: string, newOrganizerId: string): Promise<void> {
