@@ -21,6 +21,9 @@ test("sends one e-mail per person, grouped by list", async () => {
   expect(sent).toEqual([
     {
       to: "a@example.test",
+      html: expect.stringMatching(
+        />A list was deleted<\/h1><p[^>]*>A list was deleted, and with it these gifts you were part of:<\/p>.*<li>Bike/,
+      ),
       subject: "Mochi: deleted “Birthday”, “Wedding”",
       text:
         "A list was deleted, and with it these gifts you were part of:\n\n" +
@@ -29,6 +32,9 @@ test("sends one e-mail per person, grouped by list", async () => {
     },
     {
       to: "b@example.test",
+      html: expect.stringMatching(
+        />A list was deleted<\/h1><p[^>]*>A list was deleted, and with it these gifts you were part of:<\/p>.*<li>Bike/,
+      ),
       subject: "Mochi: deleted “Birthday”",
       text: "A list was deleted, and with it these gifts you were part of:\n\n“Birthday”\n- Bike (your share: 33.33 %)\n",
     },

@@ -22,29 +22,39 @@ export const ConfirmAction = component$<{
   const id = [cmd, ...Object.values(fields ?? {})].join("-");
   return (
     <>
-      <div id={id} popover="auto" class="modal" role="dialog" aria-label={title}>
+      <div id={id} popover="auto" class="modal modal-bottom sm:modal-middle" role="dialog" aria-label={title}>
         <div class="modal-box whitespace-normal">
           <h3 class="text-lg font-bold">{title}</h3>
-          <p class="py-2 text-sm">{text}</p>
+          <p class="text-neutral py-2">{text}</p>
           <Form
             action={command}
             reloadDocument={reloadDocument}
             class="modal-action"
-            onSubmitCompleted$={() => document.getElementById(id)?.hidePopover()}
+            onSubmitCompleted$={() => {
+              const dialog = document.getElementById(id);
+              dialog?.hidePopover();
+              // the disabled button let go of the focus: back to the button after the dialog, if it is still there
+              (dialog?.nextElementSibling as HTMLElement | null)?.focus();
+            }}
           >
             <input type="hidden" name="cmd" value={cmd} />
             {Object.entries(fields ?? {}).map(([name, value]) => (
               <input key={name} type="hidden" name={name} value={value} />
             ))}
-            <button type="button" class="btn" popovertarget={id} popovertargetaction="hide" autofocus>
+            <button type="button" class="btn btn-ghost" popovertarget={id} popovertargetaction="hide" autofocus>
               {confirm ? "Cancel" : "Close"}
             </button>
-            {confirm && <button class="btn btn-error">{confirm}</button>}
+            {confirm && (
+              <button class="btn btn-error" disabled={command.isRunning}>
+                {command.isRunning && <span class="loading loading-spinner" />}
+                {confirm}
+              </button>
+            )}
           </Form>
         </div>
       </div>
       {/* after the dialog: as the last child the button gets the rounded end of a `join` */}
-      <button type="button" class={buttonClass ?? "btn btn-ghost btn-sm"} popovertarget={id} aria-label={ariaLabel}>
+      <button type="button" class={buttonClass ?? "btn btn-ghost"} popovertarget={id} aria-label={ariaLabel}>
         {label}
       </button>
     </>

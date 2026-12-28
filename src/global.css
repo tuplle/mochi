@@ -1,6 +1,86 @@
 @import "tailwindcss";
+@import "@fontsource-variable/nunito-sans";
 
-@plugin "daisyui";
+@plugin "daisyui" {
+  themes: false;
+}
+
+/* the only theme; a dark one can be added next to it, so markup uses semantic colours only */
+@plugin "daisyui/theme" {
+  name: "mochi";
+  default: true;
+  color-scheme: light;
+  --color-base-100: #ffffff;
+  --color-base-200: #fef7ff;
+  --color-base-300: #e9def5;
+  --color-base-content: #1f1929;
+  --color-primary: #6647b5;
+  --color-primary-content: #ffffff;
+  --color-secondary: #fdbce2;
+  --color-secondary-content: #7a4768;
+  --color-accent: #b7efd3;
+  --color-accent-content: #19503b;
+  --color-neutral: #494552;
+  --color-neutral-content: #ffffff;
+  --color-info: #e9ddff;
+  --color-info-content: #512f9e;
+  --color-success: #b7efd3;
+  --color-success-content: #19503b;
+  --color-warning: #ffe0a3;
+  --color-warning-content: #4d3800;
+  --color-error: #ba1a1a;
+  --color-error-content: #ffffff;
+  --radius-selector: 2rem;
+  --radius-field: 2rem;
+  --radius-box: 1.5rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.3rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+@theme {
+  --font-sans: "Nunito Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --shadow-bloom: 0 12px 32px -8px rgb(102 71 181 / 0.12), 0 4px 12px -2px rgb(102 71 181 / 0.08);
+}
+
+@layer base {
+  body {
+    font-weight: 500;
+  }
+}
+
+/* daisyUI sets these to 14px (dock labels to 11px); running text here is 16px and
+   meta text 14px. Unlayered on purpose: it wins over the component layers.
+   Buttons stay 14px bold. */
+.card-body,
+.list,
+.alert,
+.menu,
+.input,
+.textarea,
+.select {
+  font-size: 1rem;
+}
+
+.dock-label {
+  font-size: 0.875rem;
+}
+
+/* daisyUI's 600 made some page headings lighter than the others */
+.card-title {
+  font-weight: 700;
+}
+
+/* a pill is for one line */
+.textarea {
+  border-radius: 1.5rem;
+}
+
+.btn:active:not(:disabled) {
+  scale: 0.97;
+}
 
 /* a success message fades away by itself, without JavaScript */
 @theme {

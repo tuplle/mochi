@@ -13,7 +13,7 @@ export default component$(() => {
   const controller = useController();
 
   return (
-    <article class="card bg-base-100 shadow-sm">
+    <article class="card bg-base-100 shadow-bloom mx-auto w-full max-w-2xl">
       <div class="card-body gap-3">
         <h1 class="card-title text-2xl">Privacy</h1>
         <p>
@@ -119,7 +119,7 @@ export default component$(() => {
           can complain to the data protection authority of your EU country.
         </p>
 
-        <p class="pt-2 text-sm opacity-70">Last updated: 24 December 2026</p>
+        <p class="text-neutral pt-2 text-sm">Last updated: 24 December 2026</p>
       </div>
     </article>
   );

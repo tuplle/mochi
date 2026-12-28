@@ -19,6 +19,8 @@ Mochi is a web app for sharing wishlists and coordinating gifts without spoiling
 ### Working conventions
 
 - Use ready-made daisyUI components instead of custom CSS.
+- Look: theme `mochi` in `src/global.css` (the only one; markup uses semantic colours, hex only in the theme, in SVG art and in the e-mails), definition in `ui_design/DESIGN.md`, its screens are inspiration only. Text at least 16px (meta 14px), secondary text `text-neutral`. Buttons: `btn-primary` for the one main action, `btn-soft btn-primary`, `btn-ghost`, `btn-error` / `btn-ghost text-error`; never a bare `btn` (it melts into the canvas), never `btn-sm` / `btn-xs` (touch targets).
+- The mascot has no hands and no bow (gender neutral). On owner pages neither its pose nor anything else may depend on hidden data, and their text must not contain "reserved", "organiz", "Join this gift", "Leave this list" or a percentage (`tests/e2e/smoke.mjs` checks).
 - Use Qwik idioms (`routeLoader$`, `routeAction$`, `server$`), not React habits.
 - Keep the app simple for end users: few new concepts.
 - The app is free; a paid tier and payments are out of scope.
@@ -205,13 +207,20 @@ An erased account must get nothing new: whatever writes about old data (finished
 | `drizzle/schema.ts` | Drizzle tables, enums, indexes (source of truth). |
 | `drizzle/migrations/*_init` | Generated from `schema.ts`: tables, enums, indexes, checks. |
 | `drizzle/migrations/*_rules` | Hand-written, everything Drizzle cannot generate: functions (RLS helpers, access functions, anonymous view), RLS policies, `user_public_profiles`, triggers (pool split, activity feed, notices), grants. |
+| `src/components/owner-view.tsx`, `guest-view.tsx`, `pool-panel.tsx` | The two halves of the list page and the panel of a gift the viewer is part of. |
+| `src/components/mascot.tsx`, `icon.tsx`, `empty-state.tsx` | The mascot's six poses (inline SVG, no text or ids), lucide icons, the card for "empty" and "wrong". |
+| `src/components/surprise-preview.tsx` | The signed-out home page's example: one wish as its owner and as the others see it. Made-up data only. |
+| `src/components/list-card.tsx`, `copy-link.tsx` | A list on `/` and `/shared/`; the field of a share link with its "Copy" button (`sync$`: Safari wants the click itself). |
+| `src/routes/shared/`, `404.tsx`, `error.tsx` | Lists shared with me; the error pages never show the error's message. Only a request with `Accept: text/html` gets them, others get data. |
+| `src/lib/mail-html.ts` | HTML of the e-mails: inline styles, no images, escapes every value. Links carry `data-mt-no-track`. |
+| `public/favicon.svg`, `apple-touch-icon.png`, `og.png` | Icons and the link preview, drawn from the mascot. The header's logo is `favicon.svg`. |
 | `src/lib/pool-amounts.ts` | What each pool member's share is of the wish price (whole cents, the organizer takes the rest). |
 | `src/components/celebration.tsx` | Who gave the gift, shown to the owner right after "I received it". |
 | `src/components/wish-text.tsx` | Name, link, priority, price and note of a wish, the same in the owner, guest and visitor views. |
 | `src/components/wish-icon.tsx`, `priority.tsx`, `event-date.tsx` | Icon tile, priority badge and choice, list date (formatted in UTC so server and browser agree). |
 | `src/components/qr-code.tsx`, `open-link.tsx` | QR code of a share link (`uqr`); the field on `/` that opens a pasted link (`invitePath`). |
 | `src/lib/social.ts`, `public/og.png` | Link preview tags. Nothing about a list goes into them; the invitation page is `noindex`. |
-| `src/components/edit-dialog.tsx`, `wish-fields.tsx` | Edit popover (saved values come back on every open) and the inputs shared by adding and editing a wish. |
+| `src/components/edit-dialog.tsx`, `wish-fields.tsx` | Edit popover (saved values come back on every open) and the inputs shared by adding and editing a wish. A submit button disabled while the command runs loses the focus: `EditDialog` and `ConfirmAction` give it back. The icon choice is folded by CSS on the chosen radio (`:checked`); `EditDialog` unchecks `data-collapse` boxes on open. |
 | `src/lib/notice-mail.ts` | Sends the queued e-mails, in the background (never awaited: timing must not show how many had a gift). |
 | `src/lib/rate-limit.ts` | Per-address limit of the invitation page. |
 | `src/lib/client-ip.ts`, `safe-url.ts` | Visitor address behind a proxy; request paths that are safe to log. |
@@ -260,7 +269,7 @@ Fixed and covered by `tests/`: policy recursion, pool visibility, `user_public_p
 5. Better Auth skips the Origin/`callbackURL` checks when `NODE_ENV=test`; `advanced.disableOriginCheck: false` is set explicitly and covered by tests.
 6. **Rare deadlock between removing a wish and leaving its gift** (the feed triggers lock `list_items` through the foreign key while the leaver holds the pool). `withUserContext` retries it, so the only effect is a delay of about a second. Accepted. Under heavy concurrency on one list (about 10 simultaneous actions) an account erasure can lose all three tries; the user gets an error and can repeat it.
 7. Not built yet in the UI: view-only links.
-8. **Qwik draws `checked` / `selected` as properties only** (not attributes) when it renders in the browser, so `form.reset()` (`spaReset`) unchecks such radios. Mark the default with `data-default` and re-check it in `onSubmitCompleted$` (see the add-wish form); `EditDialog` restores radios through `data-saved` on the saved one.
+8. **Qwik and radio buttons.** It draws `checked` / `selected` as properties only, so `form.reset()` unchecks radios drawn in the browser. And on the first redraw after server rendering it sets `checked={false}` again, which undoes what the user chose. So the add-wish radios have **no** `checked` prop, only `data-default`: `EditDialog` checks them when it opens and after `resetOnSuccess`; saved choices of an edit form are restored through `data-saved`. An expression with `x.value` in JSX props is taken for a signal: take `value` apart first (`PriorityField`).
 9. A `devDependency` imported by server code stays external in the Node build and a production install would crash. Put it in `dependencies`, or in `ssr.noExternal` (`adapters/fastify/vite.config.ts`, used for `lucide-static`). The e2e test checks the built imports.
 
 ---
@@ -274,6 +283,6 @@ Fixed and covered by `tests/`: policy recursion, pool visibility, `user_public_p
 
 ## 10. Next steps
 
-1. The vertical slice exists (sign-in, lists, items, share link, join, reserve, pools, received gifts). The activity feed, list and wish editing, list deletion, account deletion, data export and e-mail invitations are built, as are wish icons and priorities, list dates, the received-gift celebration, QR codes, pasting a link and link previews. Next: the new design (stage 11 of the plan) and a visual pass by the maintainer. Read data through `withUserContext` only.
-2. Wire the real providers: Google and GitHub client credentials, Mailtrap sender (secrets stay out of the repository).
+1. The vertical slice exists (sign-in, lists, items, share link, join, reserve, pools, received gifts). The activity feed, list and wish editing, list deletion, account deletion, data export and e-mail invitations are built, as are wish icons and priorities, list dates, the received-gift celebration, QR codes, pasting a link and link previews. The new design (stage 11) is built; next: a visual pass by the maintainer, then browser tests (14.4). Read data through `withUserContext` only.
+2. Wire the real providers: Google and GitHub client credentials, Mailtrap sender (secrets stay out of the repository). Turn off open and click tracking for the Mailtrap sending domain before the first real e-mail (open tracking is on by default; the privacy page promises no tracking).
 3. The privacy page (`/privacy/`) is a draft: have it checked before the first real user and set `PRIVACY_CONTROLLER` and `PRIVACY_CONTACT`. It describes what the code does, so change it together with anything that stores or sends personal data.

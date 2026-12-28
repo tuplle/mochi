@@ -1,17 +1,20 @@
 import { component$ } from "@qwik.dev/core";
 import { Form, Link, routeAction$, routeLoader$, type DocumentHead } from "@qwik.dev/router";
+import { EditDialog } from "~/components/edit-dialog";
 import { EventDateField } from "~/components/event-date";
+import { ListCard } from "~/components/list-card";
+import { Mascot } from "~/components/mascot";
 import { NameForm } from "~/components/name-form";
 import { OpenLink } from "~/components/open-link";
+import { SurprisePreview } from "~/components/surprise-preview";
 import { Toast } from "~/components/toast";
 import { displayNameFromEmail } from "~/lib/auth";
 import { runCommand } from "~/lib/commands";
 import { getDb } from "~/lib/db/server";
 import { closeNameCard, currentSession, currentUserId, nameCardClosed } from "~/lib/session";
-import { invitePath } from "~/lib/redirect";
 import { listMyLists } from "~/lib/services/wishlist";
 import { socialMeta } from "~/lib/social";
-import { useRename } from "./layout";
+import { useOpenLink, useRename, useViewer } from "./layout";
 
 export const useMyLists = routeLoader$(async (ev) => {
   const userId = currentUserId(ev);
@@ -25,13 +28,6 @@ export const useCreateList = routeAction$(async (data, ev) => {
   const result = await runCommand(getDb(ev.env), userId, { ...data, cmd: "createList" });
   if (result.ok && result.redirectTo) throw ev.redirect(302, result.redirectTo);
   return result;
-});
-
-/** Only finds the way to the invitation page, which has the rate limit; the token is not looked up here. */
-export const useOpenLink = routeAction$((data, ev) => {
-  const path = invitePath(data.link, ev.url.origin);
-  if (path) throw ev.redirect(302, path);
-  return ev.fail(400, {});
 });
 
 /** The name to suggest changing while it is still the one made up from the e-mail address, else `null`. */
@@ -63,48 +59,49 @@ export default component$(() => {
   const closeCard = useCloseNameCard();
   const rename = useRename();
   const openLink = useOpenLink();
+  const viewer = useViewer();
 
   if (!lists.value) {
     return (
-      <div class="flex flex-col gap-4">
-        <div class="hero rounded-box bg-base-100 py-10 shadow-sm">
-          <div class="hero-content text-center">
-            <div class="max-w-md">
-              <h1 class="text-4xl font-bold">Welcome to Mochi</h1>
-              <p class="text-primary pt-2 text-xl font-bold">Wishlists without spoilers</p>
-              <p class="py-6">
-                Write down what you wish for and share the list with family and friends. They reserve gifts and split
-                the cost, and you never see what has been taken.
-              </p>
-              <Link href="/login/" class="btn btn-primary">
-                Get started
-              </Link>
-              <div class="pt-8">
-                <OpenLink open={openLink} />
-              </div>
+      <div class="mx-auto flex w-full max-w-3xl flex-col gap-6">
+        <div class="card bg-base-100 shadow-bloom">
+          <div class="card-body items-center py-10 text-center">
+            <Mascot pose="happy" class="w-40" />
+            <h1 class="text-4xl font-extrabold">Wishlists without spoilers</h1>
+            <p class="max-w-md py-4">
+              Write down what you wish for and share the list with family and friends. They reserve gifts and split the
+              cost, and you never see what has been taken.
+            </p>
+            <Link href="/login/" class="btn btn-primary">
+              Get started
+            </Link>
+            <div class="w-full max-w-md pt-6">
+              <OpenLink open={openLink} />
             </div>
           </div>
         </div>
 
-        <section class="card bg-base-100 shadow-sm">
-          <div class="card-body gap-4">
-            <h2 class="card-title">How it works</h2>
-            <ol class="grid gap-4 sm:grid-cols-3">
-              {STEPS.map((step, i) => (
-                <li key={step.title}>
+        <SurprisePreview />
+
+        <section class="flex flex-col gap-3">
+          <h2 class="text-lg font-bold">How it works</h2>
+          <ol class="grid gap-4 sm:grid-cols-3">
+            {STEPS.map((step, i) => (
+              <li key={step.title} class="card bg-base-100 shadow-bloom">
+                <div class="card-body gap-2">
                   {/* the list already numbers the steps for a screen reader */}
                   <span class="badge badge-soft badge-primary badge-lg" aria-hidden="true">
                     {i + 1}
                   </span>
-                  <h3 class="pt-2 font-semibold">{step.title}</h3>
-                  <p class="opacity-70">{step.text}</p>
-                </li>
-              ))}
-            </ol>
-          </div>
+                  <h3 class="font-bold">{step.title}</h3>
+                  <p class="text-neutral">{step.text}</p>
+                </div>
+              </li>
+            ))}
+          </ol>
         </section>
 
-        <section class="card bg-base-100 shadow-sm">
+        <section class="card bg-base-100 shadow-bloom">
           <div class="card-body gap-3">
             <h2 class="card-title">Good to know</h2>
             <ul class="list-disc pl-5">
@@ -120,91 +117,87 @@ export default component$(() => {
   }
 
   const owned = lists.value.filter((l) => l.isOwner);
-  const shared = lists.value.filter((l) => !l.isOwner);
+  const shared = lists.value.length - owned.length;
 
-  const createForm = (
-    <Form action={create} class="flex flex-col gap-3">
-      <label class="input w-full">
-        <span class="label">Title</span>
-        <input type="text" name="title" required maxLength={120} placeholder="Birthday 2027" />
-      </label>
-      <EventDateField />
-      <button class="btn btn-primary">Create list</button>
-      {create.value && !create.value.ok && (
-        <div role="alert" class="alert alert-error">
-          <span>{create.value.message}</span>
-        </div>
-      )}
-    </Form>
+  const titleField = (
+    <label class="input w-full sm:col-span-2">
+      <span class="label">Title</span>
+      <input type="text" name="title" required maxLength={120} placeholder="Birthday 2027" />
+    </label>
   );
 
   return (
     <div class="flex flex-col gap-6">
       {nameCard.value !== null && (
-        <div class="card bg-base-100 shadow-sm">
+        <div class={["card bg-base-100 shadow-bloom w-full max-w-xl", owned.length === 0 && "mx-auto"]}>
           <div class="card-body gap-3">
             <h2 class="card-title">How should we call you?</h2>
-            <p class="text-sm opacity-70">People on your lists see this name.</p>
+            <p class="text-neutral">People on your lists see this name.</p>
             <NameForm rename={rename} value={nameCard.value} />
             <Form action={closeCard}>
-              <button class="btn btn-ghost btn-sm">Not now</button>
+              <button class="btn btn-ghost">Not now</button>
             </Form>
           </div>
         </div>
       )}
       <Toast command={rename} />
-      {lists.value.length === 0 ? (
-        <div class="card bg-base-100 shadow-sm">
+      {owned.length === 0 ? (
+        <div class="card bg-base-100 shadow-bloom mx-auto w-full max-w-xl">
           <div class="card-body gap-3">
+            <Mascot pose="happy" class="mx-auto w-32" />
             <h1 class="card-title text-2xl">Create your first list</h1>
-            <p class="opacity-70">
+            <p class="text-neutral">
               Give it a name, add what you wish for, then share the link with the people who should see it.
             </p>
-            {createForm}
+            <Form action={create} class="flex flex-col gap-3">
+              {titleField}
+              <EventDateField />
+              <button class="btn btn-primary">Create list</button>
+              {create.value && !create.value.ok && (
+                <div role="alert" class="alert alert-error">
+                  <span>{create.value.message}</span>
+                </div>
+              )}
+            </Form>
+            {shared > 0 && (
+              <Link href="/shared/" class="btn btn-soft btn-primary">
+                {`Lists shared with you (${shared})`}
+              </Link>
+            )}
           </div>
         </div>
       ) : (
         <>
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h1 class="min-w-0 text-2xl font-bold wrap-anywhere">{`Hi, ${viewer.value?.name ?? ""}`}</h1>
+            <EditDialog
+              command={create}
+              cmd="createList"
+              label="New list"
+              title="New list"
+              buttonClass="btn btn-primary"
+              submitLabel="Create list"
+              keepOpenOnError
+            >
+              {titleField}
+              <EventDateField />
+            </EditDialog>
+          </div>
           <section class="flex flex-col gap-3">
-            <h2 class="text-lg font-semibold">My lists</h2>
-            {owned.length === 0 && <p class="opacity-70">You do not have a list of your own yet.</p>}
-            <ul class="list rounded-box bg-base-100 shadow-sm">
-              {owned.map((l) => (
-                <li key={l.id} class="list-row items-center">
-                  <div>
-                    <div class="font-medium">{l.title}</div>
-                    {l.description && <div class="text-sm opacity-70">{l.description}</div>}
-                  </div>
-                  <Link href={`/lists/${l.id}/`} class="btn btn-sm">
-                    Open
-                  </Link>
+            <h2 class="text-lg font-bold">My lists</h2>
+            <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {owned.map((list) => (
+                <li key={list.id} class="min-w-0">
+                  <ListCard list={list} />
                 </li>
               ))}
             </ul>
-            <details class="collapse-arrow bg-base-100 collapse shadow-sm">
-              <summary class="collapse-title font-medium">New list</summary>
-              <div class="collapse-content">{createForm}</div>
-            </details>
           </section>
-
-          {shared.length > 0 && (
-            <section class="flex flex-col gap-3">
-              <h2 class="text-lg font-semibold">Shared with me</h2>
-              <ul class="list rounded-box bg-base-100 shadow-sm">
-                {shared.map((l) => (
-                  <li key={l.id} class="list-row items-center">
-                    <div class="font-medium">{l.title}</div>
-                    <Link href={`/lists/${l.id}/`} class="btn btn-sm">
-                      Open
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
         </>
       )}
-      <OpenLink open={openLink} />
+      <div class={["w-full max-w-xl", owned.length === 0 && "self-center"]}>
+        <OpenLink open={openLink} />
+      </div>
     </div>
   );
 });

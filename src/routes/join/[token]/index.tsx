@@ -2,7 +2,9 @@ import { component$ } from "@qwik.dev/core";
 import { Form, Link, routeAction$, routeLoader$, type DocumentHead, type RequestHandler } from "@qwik.dev/router";
 import { getDb } from "~/lib/db/server";
 import { rateLimiter } from "~/lib/rate-limit";
+import { EmptyState } from "~/components/empty-state";
 import { EventDate } from "~/components/event-date";
+import { Mascot } from "~/components/mascot";
 import { WishIcon } from "~/components/wish-icon";
 import { WishText } from "~/components/wish-text";
 import { socialMeta } from "~/lib/social";
@@ -92,16 +94,17 @@ export default component$(() => {
 
   if (!list) {
     return (
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body">
+      <div class="card bg-base-100 shadow-bloom mx-auto w-full max-w-md">
+        <div class="card-body items-center gap-3 text-center">
+          <Mascot pose="surprised" />
           <h1 class="card-title">This link is not valid any more</h1>
-          <p class="opacity-70">Ask the person who shared the list for a new link.</p>
-          <div class="flex flex-wrap gap-2">
-            <Link href="/" class="btn w-fit">
+          <p class="text-neutral">Ask the person who shared the list for a new link.</p>
+          <div class="flex flex-wrap justify-center gap-2">
+            <Link href="/" class="btn btn-primary">
               Go to Mochi
             </Link>
             {!signedIn && (
-              <Link href={loginUrl(`/join/${token}/`)} class="btn btn-ghost w-fit">
+              <Link href={loginUrl(`/join/${token}/`)} class="btn btn-ghost">
                 Already joined? Sign in
               </Link>
             )}
@@ -112,32 +115,20 @@ export default component$(() => {
   }
 
   return (
-    <div class="flex flex-col gap-4">
-      <div>
-        <h1 class="text-2xl font-bold">{list.title}</h1>
-        <p class="opacity-70">{list.ownerName}'s wishlist</p>
-        <EventDate date={list.eventDate} />
-        {list.description && <p class="text-sm break-words whitespace-pre-line opacity-70">{list.description}</p>}
-      </div>
-
-      {list.items.length === 0 ? (
-        <div class="rounded-box bg-base-100 p-6 text-center shadow-sm">Nothing on the list yet.</div>
-      ) : (
-        <ul class="list rounded-box bg-base-100 shadow-sm">
-          {list.items.map((item) => (
-            <li key={item.id} class="list-row">
-              <WishIcon icon={item.icon} />
-              <WishText item={item} />
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body gap-3">
+    <div class="mx-auto flex w-full max-w-3xl flex-col gap-4">
+      {/* what the list is and what to do here, before the wishes */}
+      <div class="card bg-base-100 shadow-bloom">
+        <div class="card-body items-center gap-3 text-center wrap-anywhere">
+          <Mascot pose="happy" class="w-28" />
+          <div>
+            <h1 class="text-2xl font-bold">{list.title}</h1>
+            <p class="text-neutral">{list.ownerName}'s wishlist</p>
+            <EventDate date={list.eventDate} />
+          </div>
+          {list.description && <div class="text-neutral whitespace-pre-line">{list.description}</div>}
           <p>Join to reserve a gift or to split one with the others.</p>
           {list.invitation && (
-            <p class="text-sm opacity-70">
+            <p class="text-neutral text-sm">
               This invitation was sent to one e-mail address. Sign in with that address to join.
             </p>
           )}
@@ -161,6 +152,21 @@ export default component$(() => {
           )}
         </div>
       </div>
+
+      {list.items.length === 0 ? (
+        <EmptyState pose="sleepy" title="Nothing on the list yet." />
+      ) : (
+        <ul class="flex flex-col gap-3">
+          {list.items.map((item) => (
+            <li key={item.id} class="card bg-base-100 shadow-bloom min-w-0">
+              <div class="card-body flex-row gap-3 p-4">
+                <WishIcon icon={item.icon} />
+                <WishText item={item} class="min-w-0 flex-1" />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 });

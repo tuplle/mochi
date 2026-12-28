@@ -5,7 +5,7 @@
   "vitest": { "dir": "src" },
   "thresholds": { "high": 100, "low": 98, "break": 98 },
   "mutate": [
-    "src/lib/{client-ip,mail,notice-mail,pool-amounts,rate-limit,redirect,required-env,safe-url,security-headers,send-web-response,session,set-cookie,wish-icons}.ts"
+    "src/lib/{client-ip,mail,mail-html,notice-mail,pool-amounts,rate-limit,redirect,required-env,safe-url,security-headers,send-web-response,session,set-cookie,wish-icons}.ts"
   ],
   "ignorePatterns": ["dist", "server", "tmp", "coverage", ".opencode", ".openchamber", ".agents", "ui_design"],
   "reporters": ["clear-text", "progress", "html", "json"],

@@ -20,8 +20,8 @@ export function WishText({
         )}
       </div>
       <PriorityBadge priority={item.priority} />
-      {item.price && <div class="text-sm opacity-70">€{item.price}</div>}
-      {item.description && <div class="text-sm break-words whitespace-pre-line opacity-70">{item.description}</div>}
+      {item.price && <div class="text-neutral text-sm">€{item.price}</div>}
+      {item.description && <div class="text-neutral text-sm break-words whitespace-pre-line">{item.description}</div>}
     </div>
   );
 }

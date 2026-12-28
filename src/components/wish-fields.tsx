@@ -1,3 +1,4 @@
+import { sync$ } from "@qwik.dev/core";
 import { PriorityField } from "./priority";
 import { WishIcon } from "./wish-icon";
 import { cleanIcon, WISH_ICON_KEYS, WISH_ICONS } from "~/lib/wish-icons";
@@ -66,18 +67,24 @@ export function WishFields({
         {...saved(item?.description)}
       />
       <PriorityField saved={item ? item.priority : undefined} />
-      <fieldset class="min-w-0 sm:col-span-2">
-        <legend class="pb-1 text-sm opacity-70">Icon</legend>
+      {/* closed it shows the chosen icon only: CSS follows `checked`, also after a reset */}
+      <fieldset class="group min-w-0 sm:col-span-2">
+        <legend class="text-neutral pb-1 text-sm">Icon</legend>
         <div class="flex flex-wrap gap-1">
           {WISH_ICON_KEYS.map((key) => (
-            <label key={key} class="cursor-pointer" title={WISH_ICONS[key].label}>
+            <label
+              key={key}
+              class="cursor-pointer group-not-has-[.icon-more:checked]:not-has-checked:hidden"
+              title={WISH_ICONS[key].label}
+            >
               <input
                 type="radio"
                 name="icon"
                 value={key}
                 class="peer sr-only"
                 aria-label={WISH_ICONS[key].label}
-                checked={key === icon}
+                // see PriorityField
+                checked={item ? key === icon : undefined}
                 // on the saved one only: checking it again unchecks the others
                 data-saved={item && key === icon ? key : undefined}
                 data-default={!item && key === icon ? "" : undefined}
@@ -88,6 +95,26 @@ export function WishFields({
               />
             </label>
           ))}
+          {/* no `name`: it is not part of the form that is sent */}
+          <label class="btn btn-ghost has-focus-visible:outline-primary has-focus-visible:outline-2">
+            <input
+              type="checkbox"
+              class="icon-more sr-only"
+              data-collapse
+              // it looks like a button, but Enter on a checkbox sends the form
+              onKeyDown$={sync$((event: KeyboardEvent, box: HTMLInputElement) => {
+                if (event.key !== "Enter") return;
+                event.preventDefault();
+                box.click();
+              })}
+            />
+            <span class="group-has-[.icon-more:checked]:hidden">
+              Change<span class="sr-only"> icon</span>
+            </span>
+            <span class="hidden group-has-[.icon-more:checked]:inline">
+              Done<span class="sr-only"> choosing an icon</span>
+            </span>
+          </label>
         </div>
       </fieldset>
     </>

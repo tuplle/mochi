@@ -1,5 +1,21 @@
 import { $, component$, useOnDocument, useSignal } from "@qwik.dev/core";
 import { Link, routeLoader$, server$, type DocumentHead, type RequestHandler } from "@qwik.dev/router";
+import {
+  Check,
+  Gift,
+  Hand,
+  Lock,
+  LockOpen,
+  PartyPopper,
+  Pencil,
+  Trash2,
+  UserMinus,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-static";
+import { EmptyState } from "~/components/empty-state";
+import { Icon } from "~/components/icon";
 import { getDb } from "~/lib/db/server";
 import { loginUrl } from "~/lib/redirect";
 import { activityFeed, type FeedEntry } from "~/lib/services/activity";
@@ -25,6 +41,23 @@ const newestActivity = server$(async function () {
   const userId = currentUserId(this);
   return userId ? ((await activityFeed(getDb(this.env), userId, 1))[0]?.at ?? "") : "";
 });
+
+const ICONS: Record<FeedEntry["type"], string> = {
+  guest_joined: UserPlus,
+  guest_left: UserMinus,
+  item_added: Gift,
+  item_received: PartyPopper,
+  item_reserved: Lock,
+  item_released: LockOpen,
+  pool_joined: Users,
+  pool_left: UserMinus,
+  join_requested: Hand,
+  join_approved: Check,
+  join_declined: X,
+  wish_changed: Pencil,
+  wish_removed: Trash2,
+  list_deleted: Trash2,
+};
 
 /** The list is named under the sentence, so it is not repeated here. */
 function sentence({ type, actorName, itemName, share }: FeedEntry): string {
@@ -78,38 +111,43 @@ export default component$(() => {
   );
 
   return (
-    <div class="flex flex-col gap-4">
+    <div class="mx-auto flex w-full max-w-3xl flex-col gap-4">
       <h1 class="text-2xl font-bold">Activity</h1>
 
       {hasNews.value && (
         <div role="status" class="alert alert-info">
           <span>There is new activity.</span>
-          <button type="button" class="btn btn-sm" onClick$={() => location.reload()}>
+          <button type="button" class="btn btn-primary" onClick$={() => location.reload()}>
             Refresh
           </button>
         </div>
       )}
 
       {feed.value.days.length === 0 && (
-        <div class="rounded-box bg-base-100 p-6 text-center shadow-sm">
-          Nothing here yet. New wishes, gift news and people joining your lists show up here.
-        </div>
+        <EmptyState
+          pose="sleepy"
+          title="Nothing here yet"
+          text="New wishes, gift news and people joining your lists show up here."
+        />
       )}
 
       {feed.value.days.map(({ day, entries }) => (
         <section key={day} class="flex flex-col gap-2">
-          <h2 class="text-sm font-semibold opacity-70">{day}</h2>
-          <ul class="list rounded-box bg-base-100 shadow-sm">
+          <h2 class="text-neutral text-sm font-bold">{day}</h2>
+          <ul class="list rounded-box bg-base-100 shadow-bloom">
             {entries.map((entry) => (
-              <li key={entry.id} class="list-row">
-                <div class="list-col-grow">
+              <li key={entry.id} class="list-row items-center">
+                <span class="bg-base-300 text-primary grid size-10 place-items-center rounded-full">
+                  <Icon svg={ICONS[entry.type]} />
+                </span>
+                <div class="list-col-grow min-w-0 wrap-anywhere">
                   <div>{sentence(entry)}</div>
                   {entry.listId ? (
-                    <Link href={`/lists/${entry.listId}/`} class="link text-sm opacity-70">
+                    <Link href={`/lists/${entry.listId}/`} class="link text-neutral text-sm">
                       {entry.listTitle}
                     </Link>
                   ) : (
-                    <div class="text-sm opacity-70">{entry.listTitle}</div>
+                    <div class="text-neutral text-sm">{entry.listTitle}</div>
                   )}
                 </div>
               </li>
@@ -117,6 +155,8 @@ export default component$(() => {
           </ul>
         </section>
       ))}
+
+      {feed.value.days.length > 0 && <p class="text-neutral text-center">You're all caught up.</p>}
     </div>
   );
 });

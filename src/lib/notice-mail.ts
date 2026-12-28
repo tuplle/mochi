@@ -5,6 +5,7 @@
  */
 import type { Pool } from "pg";
 import type { MailSender } from "./mail";
+import { mailHtml } from "./mail-html";
 
 interface QueuedGift {
   email: string;
@@ -20,18 +21,19 @@ export async function sendNoticeMails(authPool: Pool, sendMail: MailSender): Pro
 
   for (const [to, gifts] of byEmail) {
     const lists = [...new Set(gifts.map((g) => g.list_title))];
-    const text = lists
-      .map((title) => {
-        const lines = gifts
-          .filter((g) => g.list_title === title)
-          .map((g) => `- ${g.item_name} (${g.share === null ? "no share set" : `your share: ${Number(g.share)} %`})`);
-        return `“${title}”\n${lines.join("\n")}`;
-      })
-      .join("\n\n");
+    const items = lists.map((title) => ({
+      heading: `“${title}”`,
+      lines: gifts
+        .filter((g) => g.list_title === title)
+        .map((g) => `${g.item_name} (${g.share === null ? "no share set" : `your share: ${Number(g.share)} %`})`),
+    }));
+    const intro = "A list was deleted, and with it these gifts you were part of:";
+    const text = items.map((i) => `${i.heading}\n${i.lines.map((line) => `- ${line}`).join("\n")}`).join("\n\n");
     await sendMail({
       to,
       subject: `Mochi: deleted ${lists.map((t) => `“${t}”`).join(", ")}`,
-      text: `A list was deleted, and with it these gifts you were part of:\n\n${text}\n`,
+      text: `${intro}\n\n${text}\n`,
+      html: mailHtml({ title: "A list was deleted", paragraphs: [intro], items }),
     }).catch((error: unknown) => console.error("sending a notice e-mail failed:", (error as Error).message));
   }
 }

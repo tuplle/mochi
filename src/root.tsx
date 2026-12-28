@@ -15,8 +15,11 @@ export default component$(() => {
     <>
       <head>
         <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        {/* `viewport-fit`: the bottom navigation keeps clear of a phone's home indicator */}
+        <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+        <meta name="theme-color" content="#fef7ff" />
         <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+        <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
 
         <DocumentHeadTags />
 

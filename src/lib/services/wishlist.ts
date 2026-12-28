@@ -9,6 +9,7 @@
  */
 import { randomBytes } from "node:crypto";
 import { sql, type SQL } from "drizzle-orm";
+import { mailHtml } from "../mail-html";
 import type { Db } from "../db/client";
 import { withUserContext } from "../db/context";
 import type { MailSender } from "../mail";
@@ -102,23 +103,61 @@ export interface ListSummary {
   id: string;
   title: string;
   description: string | null;
+  eventDate: string | null;
   isOwner: boolean;
+  /** Without the received ones. */
+  wishCount: number;
+  /** People who joined; told to the owner only. */
+  joinedCount: number | null;
+  /** Told to guests only. */
+  ownerName: string | null;
 }
 
-/** Lists the user owns or is a guest of. Ordered by title: never by anything that reservation activity could move. */
+/**
+ * Lists the user owns or is a guest of. Ordered by title: never by anything that reservation activity could move,
+ * and nothing here comes from reservations or pools (the owner reads it too).
+ */
 export async function listMyLists(db: Db, userId: string): Promise<ListSummary[]> {
   return withUserContext(db, userId, async (tx) =>
-    rows<{ id: string; title: string; description: string | null; is_owner: boolean }>(
+    rows<{
+      id: string;
+      title: string;
+      description: string | null;
+      event_date: string | null;
+      is_owner: boolean;
+      wish_count: number;
+      joined_count: number | null;
+      owner_name: string | null;
+    }>(
       await tx.execute(sql`
-        select id, title, description, owner_id = current_app_user_id() as is_owner
-        from lists
+        select l.id, l.title, l.description, l.event_date::text as event_date,
+               l.owner_id = current_app_user_id() as is_owner,
+               (select count(*)::int from list_items i where i.list_id = l.id and not i.is_cleared) as wish_count,
+               case when l.owner_id = current_app_user_id() then
+                 (select count(*)::int from list_shares s
+                   where s.list_id = l.id and s.status = 'accepted' and s.user_id is not null)
+               end as joined_count,
+               o.display_name as owner_name
+        from lists l
+        left join lateral (
+          select display_name from user_public_profiles
+          where id = l.owner_id and l.owner_id <> current_app_user_id() offset 0) o on true
         -- the ids let the index do the work; without them RLS runs on every list in the database
-        where id = any(array(
+        where l.id = any(array(
           select id from lists where owner_id = current_app_user_id()
           union
           select list_id from list_shares where user_id = current_app_user_id() and status = 'accepted'))
-        order by lower(title), id`),
-    ).map((r) => ({ id: r.id, title: r.title, description: r.description, isOwner: r.is_owner })),
+        order by lower(l.title), l.id`),
+    ).map((r) => ({
+      id: r.id,
+      title: r.title,
+      description: r.description,
+      eventDate: r.event_date,
+      isOwner: r.is_owner,
+      wishCount: r.wish_count,
+      joinedCount: r.joined_count,
+      ownerName: r.owner_name,
+    })),
   );
 }
 
@@ -450,6 +489,15 @@ export async function inviteByEmail(
     to: email,
     subject: `${inviter} shared a wishlist with you: ${title}`,
     text: `${inviter} invited you to the wishlist “${title}” on Mochi.\n\nOpen it here:\n${url}\n\nTo reserve a gift or to split one, sign in with this e-mail address (${email}).\n\nIf you do not know ${inviter}, ignore this message.\n`,
+    html: mailHtml({
+      title: `${inviter} shared a wishlist with you`,
+      paragraphs: [
+        `${inviter} invited you to the wishlist “${title}” on Mochi.`,
+        `To reserve a gift or to split one, sign in with this e-mail address (${email}).`,
+      ],
+      button: { label: "Open the wishlist", url: url.href },
+      footer: `If you do not know ${inviter}, ignore this message.`,
+    }),
   }).catch((error: unknown) => {
     console.error("sending an invitation failed:", (error as Error).message);
     throw new UserError("The e-mail could not be sent. Try again later.");

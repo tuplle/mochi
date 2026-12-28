@@ -162,7 +162,16 @@ try {
   check("home page 200 with the landing", home.status === 200 && home.text.includes("Get started"));
   check(
     "the landing welcomes and explains",
-    ["Welcome to Mochi", "How it works", "Good to know"].every((t) => home.text.includes(t)),
+    /<h1[^>]*>Wishlists without spoilers</.test(home.text) &&
+      ["How it works", "Good to know"].every((t) => home.text.includes(t)),
+  );
+  check(
+    "the landing shows one wish as the owner and as a friend see it",
+    ["What you see", "What your friends see", "Reserved"].every((t) => home.text.includes(t)),
+  );
+  check(
+    "each of the two views is named by its caption",
+    [...home.text.matchAll(/<figure\b[^>]*>(?:<!--[^>]*-->)*<figcaption\b/g)].length === 2,
   );
   for (const [name, res] of [
     ["home page", home],
@@ -180,13 +189,20 @@ try {
   const nonceOf = (res) => res.headers.get("content-security-policy")?.match(/script-src 'self' 'nonce-([^']+)'/)?.[1];
   const nonce = nonceOf(home);
   // empty scripts and data blocks (qwik/state, ...) are not executed, script files are covered by 'self'
-  const inline = [...home.text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
-    .filter(([, attrs, body]) => body.trim() && !/\ssrc=|type="(qwik\/|application\/)/.test(attrs))
-    .map((m) => m[1]);
+  const inlineScripts = (res) =>
+    [...res.text.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)]
+      .filter(([, attrs, body]) => body.trim() && !/\ssrc=|type="(qwik\/|application\/)/.test(attrs))
+      .map((m) => m[1]);
+  const nonced = (res) => {
+    const inline = inlineScripts(res);
+    return !!nonceOf(res) && inline.length > 0 && inline.every((attrs) => attrs.includes(`nonce="${nonceOf(res)}"`));
+  };
+  check("every inline script carries the CSP nonce", nonced(home), JSON.stringify({ nonce, s: inlineScripts(home) }));
+  const nowhere = await anon.get("/no-such-page/");
   check(
-    "every inline script carries the CSP nonce",
-    !!nonce && inline.length > 0 && inline.every((attrs) => attrs.includes(`nonce="${nonce}"`)),
-    JSON.stringify({ nonce, inline }),
+    "an unknown address says so",
+    nowhere.status === 404 && nowhere.text.includes("Page not found") && nonced(nowhere),
+    `${nowhere.status}`,
   );
   check("every response gets a new nonce", !!nonce && nonceOf(await anon.get("/")) !== nonce);
   check("every page links to the source code", home.text.includes('href="https://github.com/tuplle/mochi"'));
@@ -205,7 +221,7 @@ try {
   );
   check("auth health endpoint", (await anon.get("/api/auth/ok")).text === '{"ok":true}');
   const login = await anon.get("/login/");
-  check("login page 200 with the e-mail form", login.status === 200 && login.text.includes("Email me a sign-in link"));
+  check("login page 200 with the e-mail form", login.status === 200 && login.text.includes("E-mail me a sign-in link"));
   check(
     "login: unsafe redirectTo is neutralised",
     (await anon.get("/login/?redirectTo=https://evil.example/x")).text.includes('value="/"'),
@@ -303,6 +319,10 @@ try {
   const joinUrl = page.match(/http:\/\/localhost:3996\/join\/[A-Za-z0-9_-]+/)?.[0];
   check("share link shown", !!joinUrl);
   check("share link offered as a QR code of exactly that link", page.includes(renderSVG(joinUrl, { border: 4 })));
+  check("adding a wish opens in a dialog", /<div(?=[^>]*\spopover)(?=[^>]*id="addItem")/.test(page));
+  check("the link can be copied", page.includes('aria-label="Copy link"'));
+  const listResponse = await owner.get(listPath);
+  check("inline scripts on the list page carry the nonce", nonced(listResponse));
   const joinPath = new URL(joinUrl).pathname + "/";
 
   console.log("## anonymous visitor opens the share link");
@@ -375,6 +395,17 @@ try {
   page = (await guest.get(listPath)).text;
   check("guest view offers Reserve", page.includes("Reserve"));
   check("guest view is not the owner view", !page.includes("Add to list"));
+  check("shared lists have their own page", (await guest.get("/shared/")).text.includes("Birthday 2027"));
+  check(
+    "a user with only shared lists finds them from home",
+    (await guest.get("/")).text.includes("Lists shared with you ("),
+  );
+  const sharedGate = await anon.get("/shared/");
+  check(
+    "the shared lists need sign-in",
+    sharedGate.status === 302 && sharedGate.location?.includes("redirectTo=%2Fshared%2F"),
+    `${sharedGate.status} ${sharedGate.location}`,
+  );
   const itemId = page.match(/name="itemId"[^>]*value="([0-9a-f-]{36})"|value="([0-9a-f-]{36})"[^>]*name="itemId"/);
   const bikeId = itemId?.[1] ?? itemId?.[2];
   await guest.act(listPath, { cmd: "reserve", itemId: bikeId });
@@ -491,6 +522,11 @@ try {
   check(
     "owner still sees an ordinary wish with 'I received it'",
     op.includes("Mountain bike") && op.includes("I received it"),
+  );
+  const ownerHome = (await owner.get("/")).text;
+  check(
+    "owner home: the landing's example wish is not on it",
+    ownerHome.includes("My lists") && !/Reserved|organiz|What your friends see/i.test(ownerHome),
   );
   const attempt = await owner.act(listPath, { cmd: "reserve", itemId: bikeId });
   const after = (await owner.get(listPath)).text;
@@ -821,12 +857,12 @@ try {
   const outsider = new Client();
   await signIn(outsider, `otto-${Date.now()}@example.test`);
   check("outsider gets 404 for the list", (await outsider.get(listPath)).status === 404);
-  const home3 = (await owner.get("/")).text;
+  const home3 = (await owner.get("/account/")).text;
   const soForm = home3
     .split("<form")
     .slice(1)
     .find((f) => f.slice(0, f.indexOf("</form>")).includes("Sign out"));
-  const so = await owner.req(`/?qaction=${soForm.match(/qaction=([A-Za-z0-9_-]+)/)[1]}`, { form: {} });
+  const so = await owner.req(`/account/?qaction=${soForm.match(/qaction=([A-Za-z0-9_-]+)/)[1]}`, { form: {} });
   console.log("    sign-out Set-Cookie:", JSON.stringify(owner.lastSetCookies));
   check(
     "sign-out clears ALL three Better Auth cookies",
@@ -893,10 +929,16 @@ try {
     probes.slice(0, 30).every((s) => s === 404) && probes[30] === 429,
     probes.join(),
   );
-  const refused = await prober.get(joinPath);
+  // as a browser asks: anything else gets the refusal as data, not as a page
+  const refused = await prober.req(joinPath, { headers: { accept: "text/html" } });
   check(
     "a good link is refused too, with a time to wait",
-    refused.status === 429 && refused.headers.get("retry-after") === "60" && !refused.text.includes("Mountain bike"),
+    refused.status === 429 &&
+      refused.headers.get("retry-after") === "60" &&
+      refused.text.includes("Wait a minute and try again.") &&
+      refused.text.includes("Back to Mochi") &&
+      nonced(refused) &&
+      !refused.text.includes("Mountain bike"),
     `${refused.status}`,
   );
   check("another visitor is not affected", (await new Client().get(joinPath)).status === 200);

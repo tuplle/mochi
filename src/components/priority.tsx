@@ -8,7 +8,7 @@ const LEVELS = [
 /** Shown only where the owner wants the wish more than usual. */
 export function PriorityBadge({ priority }: { priority: number | null }) {
   if (!priority) return null;
-  return <span class="badge badge-soft badge-primary badge-sm">{LEVELS[priority].label}</span>;
+  return <span class="badge badge-soft badge-primary my-1 h-auto">{LEVELS[priority].label}</span>;
 }
 
 /** The three choices of the wish form. */
@@ -16,22 +16,27 @@ export function PriorityField({ saved }: { saved?: number | null }) {
   const chosen = saved ?? 0;
   return (
     <fieldset class="min-w-0 sm:col-span-2">
-      <legend class="pb-1 text-sm opacity-70">How much do you want it?</legend>
+      <legend class="text-neutral pb-1 text-sm">How much do you want it?</legend>
       <div class="join w-full">
-        {LEVELS.map((level) => (
-          <input
-            key={level.value}
-            type="radio"
-            name="priority"
-            value={level.value}
-            class="join-item btn btn-sm h-auto min-h-8 min-w-0 flex-1 px-1 py-1 leading-tight forced-colors:checked:border-4"
-            aria-label={level.label}
-            checked={level.value === chosen}
-            // see EditDialog for `data-saved`; `saved` is undefined when adding
-            data-saved={saved !== undefined && level.value === chosen ? level.value : undefined}
-            data-default={saved === undefined && level.value === chosen ? "" : undefined}
-          />
-        ))}
+        {/* `value` taken apart: with `level.value` in the props Qwik takes `level` for a signal and draws them again */}
+        {LEVELS.map(({ value, label }) => {
+          // see EditDialog for `data-saved` and `data-default`; `saved` is undefined when adding.
+          // No `checked` then: Qwik would set it again on the first redraw and undo the choice
+          const checked = saved === undefined ? undefined : value === chosen;
+          return (
+            <input
+              key={value}
+              type="radio"
+              name="priority"
+              value={value}
+              class="join-item btn not-checked:border-base-300 not-checked:bg-base-100 h-auto min-h-11 min-w-0 flex-1 px-1 py-1 leading-tight forced-colors:checked:border-4"
+              aria-label={label}
+              checked={checked}
+              data-saved={checked ? value : undefined}
+              data-default={saved === undefined && value === chosen ? "" : undefined}
+            />
+          );
+        })}
       </div>
     </fieldset>
   );

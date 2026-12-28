@@ -1,5 +1,6 @@
 import { component$ } from "@qwik.dev/core";
 import { Form, Link, routeAction$, routeLoader$, useLocation, type DocumentHead } from "@qwik.dev/router";
+import { Mascot } from "~/components/mascot";
 import { callAuth } from "~/lib/auth";
 import { getAuth } from "~/lib/auth.server";
 import { loginUrl, safeRedirectPath } from "~/lib/redirect";
@@ -68,13 +69,14 @@ export default component$(() => {
   const loc = useLocation();
 
   return (
-    <div class="card bg-base-100 mx-auto max-w-md shadow-sm">
+    <div class="card bg-base-100 shadow-bloom mx-auto w-full max-w-md">
       <div class="card-body gap-4">
-        <h1 class="card-title text-2xl">Sign in</h1>
-        <p class="text-sm opacity-70">
+        {!magic.value?.ok && <Mascot pose="happy" class="mx-auto w-28" />}
+        <h1 class="card-title justify-center text-2xl">Sign in</h1>
+        <p class="text-neutral text-center">
           {loc.url.searchParams.get("redirectTo")
             ? "Sign in to continue. We will bring you right back."
-            : "We email you a link, no password needed."}
+            : "We e-mail you a link, no password needed."}
         </p>
 
         {options.value.failed && !magic.value && (
@@ -89,9 +91,10 @@ export default component$(() => {
             <span class="label">E-mail</span>
             <input type="email" name="email" required autocomplete="email" placeholder="you@example.com" />
           </label>
-          <button class="btn btn-primary">Email me a sign-in link</button>
+          <button class="btn btn-primary">E-mail me a sign-in link</button>
         </Form>
 
+        {magic.value?.ok && <Mascot pose="peeking" class="mx-auto w-28" />}
         {magic.value && (
           <div role="alert" class={magic.value.ok ? "alert alert-success" : "alert alert-error"}>
             <span>{magic.value.message}</span>
@@ -100,15 +103,15 @@ export default component$(() => {
 
         {(options.value.google || options.value.github) && <div class="divider my-0">or</div>}
 
-        <Form action={social} class="flex flex-col gap-2">
+        <Form action={social} class="grid gap-2 sm:auto-cols-fr sm:grid-flow-col">
           <input type="hidden" name="redirectTo" value={options.value.redirectTo} />
           {options.value.google && (
-            <button class="btn" name="provider" value="google">
+            <button class="btn btn-soft btn-primary" name="provider" value="google">
               Continue with Google
             </button>
           )}
           {options.value.github && (
-            <button class="btn" name="provider" value="github">
+            <button class="btn btn-soft btn-primary" name="provider" value="github">
               Continue with GitHub
             </button>
           )}
@@ -119,7 +122,7 @@ export default component$(() => {
           </div>
         )}
 
-        <p class="text-xs opacity-70">
+        <p class="text-neutral text-center text-sm">
           How Mochi handles your data:{" "}
           <Link href="/privacy/" class="link">
             Privacy

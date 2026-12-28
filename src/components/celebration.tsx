@@ -1,4 +1,5 @@
 import { component$ } from "@qwik.dev/core";
+import { Mascot } from "./mascot";
 import type { CommandResult } from "~/lib/commands";
 
 /**
@@ -13,7 +14,7 @@ export const Celebration = component$<{ command: { isRunning: boolean; value?: C
     <dialog
       key={gift.itemId}
       open
-      class="modal"
+      class="modal modal-bottom sm:modal-middle"
       aria-labelledby="celebration-title"
       aria-describedby="celebration-names"
       onQVisible$={(_, el) => {
@@ -24,19 +25,20 @@ export const Celebration = component$<{ command: { isRunning: boolean; value?: C
       }}
     >
       <div class="modal-box text-center">
+        <Mascot pose="celebrating" class="mx-auto w-32" />
         <h2 id="celebration-title" class="text-xl font-bold">
           Surprise unwrapped!
         </h2>
         <div id="celebration-names">
           <p class="py-2 break-words">{gift.name}</p>
-          <p class="text-sm opacity-70">Gifted with love by</p>
+          <p class="text-neutral text-sm">Gifted with love by</p>
           <ul class="py-1 font-medium break-words">
             {gift.contributors.map((name, i) => (
               <li key={i}>{name}</li>
             ))}
           </ul>
         </div>
-        <p class="pt-2 text-xs opacity-60">Who paid how much stays private.</p>
+        <p class="text-neutral pt-2 text-sm">Who paid how much stays private.</p>
         <form method="dialog" class="modal-action justify-center">
           <button class="btn btn-primary" autofocus>
             Back to my list

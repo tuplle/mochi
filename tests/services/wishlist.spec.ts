@@ -102,7 +102,16 @@ describe("lists and items", () => {
     expect(await failure(createList(db, user.owner, { title: "   " }))).toBeInstanceOf(UserError);
     listId = await createList(db, user.owner, { title: "Birthday 2027", description: "things I like" });
     expect(await listMyLists(db, user.owner)).toEqual([
-      { id: listId, title: "Birthday 2027", description: "things I like", isOwner: true },
+      {
+        id: listId,
+        title: "Birthday 2027",
+        description: "things I like",
+        eventDate: null,
+        isOwner: true,
+        wishCount: 0,
+        joinedCount: 0,
+        ownerName: null,
+      },
     ]);
     expect(await listMyLists(db, user.outsider)).toEqual([]);
     expect(await listRole(db, user.owner, listId)).toBe("owner");
@@ -274,6 +283,21 @@ describe("received gifts", () => {
       ["Ben Guest", 50, "149.50"],
     ]);
     expect(await failure(markItemReceived(db, user.anna, ids.book))).toBeInstanceOf(UserError);
+  });
+});
+
+describe("list summaries", () => {
+  it("a guest's summary names the owner and counts the open wishes", async () => {
+    const [mine] = await listMyLists(db, user.owner);
+    const [theirs] = await listMyLists(db, user.anna);
+    const open = (await ownerListView(db, user.owner, listId))!.items.length;
+    expect(theirs).toMatchObject({ isOwner: false, ownerName: "Olga Owner", joinedCount: null, wishCount: open });
+    // the bike was received above and is not counted any more
+    expect(mine).toMatchObject({ isOwner: true, ownerName: null, joinedCount: 3, wishCount: open });
+    expect(open).toBe(1);
+
+    await markItemReceived(db, user.owner, ids.book);
+    expect((await listMyLists(db, user.anna))[0].wishCount).toBe(0);
   });
 });
 

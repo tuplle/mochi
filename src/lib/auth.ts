@@ -5,6 +5,7 @@ import { magicLink } from "better-auth/plugins/magic-link";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "../../drizzle/schema";
+import { mailHtml } from "./mail-html";
 import type { EnvGetter, MailSender } from "./mail";
 import { rateLimiter } from "./rate-limit";
 import { cleanDisplayName } from "./services/account";
@@ -150,6 +151,12 @@ export function createAuth(config: AuthConfig) {
               to: email,
               subject: "Your Mochi sign-in link",
               text: `Open this link to sign in to Mochi (valid for 10 minutes):\n\n${url}\n\nIf you did not ask for it, ignore this message.`,
+              html: mailHtml({
+                title: "Sign in to Mochi",
+                paragraphs: ["Open this link to sign in to Mochi. It is valid for 10 minutes."],
+                button: { label: "Sign in", url },
+                footer: "If you did not ask for it, ignore this message.",
+              }),
             })
             .catch((error: unknown) => console.error("sending the sign-in e-mail failed:", (error as Error).message));
         },
