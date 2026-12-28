@@ -86,6 +86,8 @@ export function createAuth(config: AuthConfig) {
 
     database: drizzleAdapter(db, {
       provider: "pg",
+      // a new user and its account are written together or not at all
+      transaction: true,
       schema: {
         user: schema.users,
         session: schema.sessions,

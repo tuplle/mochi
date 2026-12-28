@@ -538,4 +538,15 @@ describe("social sign-in", () => {
     expect(issued).toBe(2);
     expect(await tokens()).toEqual([{ access_token: null, refresh_token: null, id_token: null }]);
   });
+
+  it("leaves no user behind when the account cannot be saved", async () => {
+    await rows("delete from users where email = $1", [email]);
+    await rows("revoke insert on accounts from mochi_auth");
+    try {
+      await signInWithProvider(github.auth, "github");
+    } finally {
+      await rows("grant insert on accounts to mochi_auth");
+    }
+    expect(await rows("select 1 from users where email = $1", [email])).toEqual([]);
+  });
 });
