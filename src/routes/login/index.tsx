@@ -15,7 +15,12 @@ export const useLoginOptions = routeLoader$((ev) => {
   if (currentUserId(ev)) throw ev.redirect(302, redirectTo);
   return {
     redirectTo,
-    failed: ev.query.has("error"), // Better Auth sends a bad or used link back here
+    // Better Auth sends a bad or used link back here
+    failed: ev.query.has("error")
+      ? ev.query.get("error") === "429"
+        ? "Too many tries. Wait a minute and try again."
+        : "Sign-in did not work. An e-mail link may be old or already used: ask for a new one."
+      : null,
     google: !!(ev.env.get("GOOGLE_CLIENT_ID") && ev.env.get("GOOGLE_CLIENT_SECRET")),
     github: !!(ev.env.get("GITHUB_CLIENT_ID") && ev.env.get("GITHUB_CLIENT_SECRET")),
   };
@@ -82,7 +87,7 @@ export default component$(() => {
 
         {options.value.failed && !magic.value && (
           <div role="alert" class="alert alert-warning">
-            <span>Sign-in did not work. An e-mail link may be old or already used: ask for a new one.</span>
+            <span>{options.value.failed}</span>
           </div>
         )}
 

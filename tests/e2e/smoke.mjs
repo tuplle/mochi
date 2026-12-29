@@ -977,6 +977,75 @@ try {
     [...new Set(missing)].join(", "),
   );
 
+  console.log("## error pages");
+  // whatever goes wrong, a browser gets a page of the app, never the framework's or a bare message
+  const html = { accept: "text/html" };
+  const designed = (res, status, title) =>
+    res.status === status &&
+    res.text.includes("card-title") &&
+    res.text.includes(title) &&
+    !res.text.includes("<p><strong>");
+  const shown = (res) => JSON.stringify({ status: res.status, location: res.location, body: res.text.slice(0, 120) });
+  const forger = new Client();
+  const forgedForm = await forger.req("/login/", {
+    form: { email: "a@b.test" },
+    headers: { ...html, origin: "https://evil.example" },
+  });
+  check(
+    "a form from another site: refused on a page of the app",
+    designed(forgedForm, 403, "Something went wrong"),
+    shown(forgedForm),
+  );
+  check("... which says nothing about the check", !/CSRF|evil\.example/.test(forgedForm.text), shown(forgedForm));
+  for (const method of ["PUT", "PATCH", "DELETE"]) {
+    const res = await forger.req("/privacy/", { method, headers: { ...html, origin: "https://evil.example" } });
+    check(`... so is ${method}`, res.status === 403, shown(res));
+  }
+  const mangled = await forger.req("/join/%E0%A4%A", { headers: html });
+  check("a mangled address leads to the page for unknown ones", mangled.location === "/not-found/", shown(mangled));
+
+  const BROKEN = "http://127.0.0.1:3997";
+  const broken = spawn("node", ["server/entry.fastify.js"], {
+    cwd: ROOT,
+    env: {
+      ...env,
+      PORT: "3997",
+      BETTER_AUTH_URL: BROKEN,
+      // nothing listens there: every query fails
+      DATABASE_URL: "postgres://mochi_app:x@127.0.0.1:1/mochi_test",
+      DATABASE_URL_AUTH: "postgres://mochi_auth:x@127.0.0.1:1/mochi_test",
+    },
+    stdio: "ignore",
+  });
+  for (let i = 0; i < 50; i++) {
+    if (await fetch(`${BROKEN}/robots.txt`).catch(() => null)) break;
+    await sleep(100);
+  }
+  const crashed = await forger.req(`${BROKEN}/join/abcdefghijklmnop/`, { headers: html });
+  check("database down: a page of the app", designed(crashed, 500, "Something went wrong"), shown(crashed));
+  check(
+    "... without the reason, with the security headers",
+    !/ECONNREFUSED|select|postgres/i.test(crashed.text) && crashed.headers.has("content-security-policy"),
+    shown(crashed),
+  );
+  const link = await forger.req(`${BROKEN}/api/auth/magic-link/verify?token=x&callbackURL=%2F`, { headers: html });
+  check(
+    "a sign-in link that cannot be checked leads to the sign-in page",
+    link.location === "/login/?error=failed",
+    shown(link),
+  );
+  broken.kill();
+
+  const clicker = new Client();
+  let tooOften;
+  for (let i = 0; i < 7; i++) tooOften = await clicker.req("/api/auth/magic-link/verify?token=x", { headers: html });
+  check(
+    "a sign-in link clicked too often leads to the sign-in page",
+    tooOften.location === "/login/?error=429",
+    shown(tooOften),
+  );
+  check("... which says to wait", (await clicker.get("/login/?error=429")).text.includes("Too many tries"));
+
   console.log("## configuration");
   const unset = spawnSync("node", ["server/entry.fastify.js"], {
     cwd: ROOT,

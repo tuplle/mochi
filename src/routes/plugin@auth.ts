@@ -9,6 +9,8 @@ import { forwardSetCookies } from "~/lib/session";
  */
 export const onRequest: RequestHandler = async (ev) => {
   if (ev.pathname.startsWith("/api/auth/")) return; // the auth handler does its own session handling
+  // No cookie, no session. The build prerenders /404.html through here, with nothing configured.
+  if (!ev.request.headers.has("cookie")) return;
 
   const { headers, response } = await getAuth(ev.env).api.getSession({
     headers: ev.request.headers,

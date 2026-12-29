@@ -15,6 +15,8 @@ export interface FastifyQwikOptions {
 
 const { router } = createQwikRouter({
   render,
+  // done by routes/plugin.ts, so that a refused request gets a page of the app
+  checkOrigin: false,
   getClientConn: (req) => ({ ip: clientIp(req.headers, req.socket.remoteAddress, process.env.CLIENT_IP_HEADER) }),
 });
 

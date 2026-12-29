@@ -59,6 +59,8 @@ const start = async () => {
   // Create the fastify server
   // https://fastify.dev/docs/latest/Guides/Getting-Started/
   const fastify = Fastify({
+    // an address that cannot be decoded never reaches the app: send it to the page for unknown ones
+    frameworkErrors: (_error, _request, reply) => reply.redirect("/not-found/"),
     // URLs carry share and sign-in tokens: they must not reach the log
     logger: { serializers: { req: (req) => ({ method: req.method, url: safeUrl(req.url), remoteAddress: req.ip }) } },
   });
