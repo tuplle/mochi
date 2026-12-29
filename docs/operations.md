@@ -56,11 +56,13 @@ COMMIT;
 
 ## Somebody lost access to their e-mail
 
-If they have signed in with Google or GitHub before, that account still works and nobody else can read the old mailbox,
-they can keep signing in that way and there is nothing to do:
+If they have a passkey, or have signed in with Google or GitHub before and that account still works, and nobody else
+can read the old mailbox, they can keep signing in that way and there is nothing to do:
 
 ```sql
-SELECT a.provider_id FROM accounts a JOIN users u ON u.id = a.user_id WHERE lower(u.email) = lower(:'email');
+SELECT a.provider_id FROM accounts a JOIN users u ON u.id = a.user_id WHERE lower(u.email) = lower(:'email')
+UNION ALL
+SELECT 'passkey' FROM passkeys p JOIN users u ON u.id = p.user_id WHERE lower(u.email) = lower(:'email');
 ```
 
 Otherwise, move the account. Their mailbox can no longer prove who they are, and moving an account to another address
@@ -79,6 +81,8 @@ WITH moved AS (
   DELETE FROM sessions WHERE user_id IN (SELECT id FROM moved)
 ), unlinked AS (
   DELETE FROM accounts WHERE user_id IN (SELECT id FROM moved)
+), keys AS (
+  DELETE FROM passkeys WHERE user_id IN (SELECT id FROM moved)
 ), pending_links AS (
   DELETE FROM verifications
   WHERE strpos(lower(value), '"email":"' || lower(:'email') || '"') > 0 AND EXISTS (SELECT 1 FROM moved)
@@ -102,6 +106,12 @@ BEGIN;
 DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE lower(email) = lower(:'email'));
 DELETE FROM verifications WHERE strpos(lower(value), '"email":"' || lower(:'email') || '"') > 0;
 COMMIT;
+```
+
+If somebody else got into the account, they may have added a passkey, which signing out does not remove:
+
+```sql
+DELETE FROM passkeys WHERE user_id IN (SELECT id FROM users WHERE lower(email) = lower(:'email'));
 ```
 
 Everybody:

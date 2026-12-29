@@ -38,7 +38,7 @@
     "test.unit": "vitest run src --passWithNoTests",
     "test.unit.ui": "vitest --ui src",
     "test.rls": "vitest run tests/rls --no-file-parallelism",
-    "test.auth": "vitest run tests/auth",
+    "test.auth": "vitest run tests/auth --no-file-parallelism",
     "test.integration": "vitest run tests --no-file-parallelism",
     "test.e2e": "node tests/e2e/smoke.mjs",
     "test.mutation": "stryker run stryker.unit.config.json",
@@ -72,8 +72,9 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@better-auth/passkey": "^1.7.32",
     "@fastify/static": "^11.0.0",
-    "better-auth": "^1.7.31",
+    "better-auth": "^1.7.32",
     "daisyui": "^5.8.3",
     "drizzle-orm": "1.0.0-rc.6",
     "fastify": "^5.12.10",

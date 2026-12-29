@@ -33,7 +33,7 @@ export async function eraseAccount(db: Db, userId: string): Promise<void> {
 
 /**
  * Everything kept about one person, for the download on the account page.
- * Sessions and sign-in providers are only visible to the auth role. Own lists
+ * Sessions, sign-in providers and passkeys are only visible to the auth role. Own lists
  * go through the owner queries, so nothing about gifts on them can appear.
  */
 export async function exportAccount(db: Db, authPool: Pool, userId: string) {
@@ -52,6 +52,13 @@ export async function exportAccount(db: Db, authPool: Pool, userId: string) {
   const signInProviders = (
     await authPool.query(
       "select provider_id, account_id, created_at from accounts where user_id = $1 order by created_at",
+      [userId],
+    )
+  ).rows;
+
+  const passkeys = (
+    await authPool.query(
+      "select credential_id, device_type, backed_up, aaguid, created_at from passkeys where user_id = $1 order by created_at",
       [userId],
     )
   ).rows;
@@ -154,6 +161,7 @@ export async function exportAccount(db: Db, authPool: Pool, userId: string) {
     profile,
     signInProviders,
     sessions,
+    passkeys,
     lists,
     ...own,
   };

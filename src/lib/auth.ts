@@ -1,5 +1,6 @@
+import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
-import { APIError, createAuthMiddleware } from "better-auth/api";
+import { APIError, createAuthMiddleware, isAPIError } from "better-auth/api";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { magicLink } from "better-auth/plugins/magic-link";
 import { drizzle } from "drizzle-orm/node-postgres";
@@ -8,12 +9,13 @@ import * as schema from "../../drizzle/schema";
 import { mailHtml } from "./mail-html";
 import type { EnvGetter, MailSender } from "./mail";
 import { rateLimiter } from "./rate-limit";
+import { sessionDays } from "./required-env";
 import { cleanDisplayName } from "./services/account";
 
 /**
  * Better Auth owns sign-up, sign-in and sessions. It connects as the dedicated
- * `mochi_auth` role, which can only touch `users`, `sessions`, `accounts` and
- * `verifications`. The product tables are reached only through `mochi_app`
+ * `mochi_auth` role, which can only touch `users`, `sessions`, `accounts`,
+ * `verifications` and `passkeys`. The product tables are reached only through `mochi_app`
  * with RLS, using `session.user.id` as the identity (see src/lib/db/context.ts).
  */
 
@@ -60,6 +62,8 @@ export interface AuthConfig {
   baseURL: string;
   secret: string;
   sendMail: MailSender;
+  /** A session ends after this many days without use, see `sessionDays`. */
+  sessionDays?: number;
   google?: { clientId: string; clientSecret: string };
   github?: { clientId: string; clientSecret: string };
 }
@@ -76,6 +80,8 @@ export function createAuth(config: AuthConfig) {
   // sign-in e-mails for up to an hour: add a CAPTCHA if that ever happens
   const allowAddress = rateLimiter(5, 15 * 60_000);
   const allowSignInMail = rateLimiter(100, 60 * 60_000);
+  // passkeys added in a loop must not use up the quota the sign-in e-mails need
+  const allowPasskeyMail = rateLimiter(5, 24 * 60 * 60_000);
 
   const auth = betterAuth({
     appName: "Mochi",
@@ -93,6 +99,7 @@ export function createAuth(config: AuthConfig) {
         session: schema.sessions,
         account: schema.accounts,
         verification: schema.verifications,
+        passkey: schema.passkeys,
       },
     }),
 
@@ -103,13 +110,39 @@ export function createAuth(config: AuthConfig) {
     },
 
     // Renaming goes through `updateDisplayName`; this endpoint would accept any name and image.
-    disabledPaths: ["/update-user"],
+    disabledPaths: ["/update-user", "/passkey/update-passkey"],
     hooks: {
-      // the app sends no name; a stranger could otherwise choose one for whoever clicks the link
       before: createAuthMiddleware(async (ctx) => {
-        if (ctx.path === "/sign-in/magic-link" && ctx.body?.name !== undefined) {
-          throw new APIError("BAD_REQUEST", { message: "name is not accepted" });
-        }
+        // the app sends no name: a stranger could otherwise choose one for whoever clicks a sign-in
+        // link, and a passkey would take free text of any length
+        const name =
+          ctx.path === "/passkey/generate-register-options"
+            ? ctx.query?.name
+            : ctx.path === "/sign-in/magic-link" || ctx.path === "/passkey/verify-registration"
+              ? ctx.body?.name
+              : undefined;
+        if (name !== undefined) throw new APIError("BAD_REQUEST", { message: "name is not accepted" });
+      }),
+      // whoever got into the account for a moment keeps the access with a passkey: tell its owner
+      after: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/passkey/verify-registration" || isAPIError(ctx.context.returned)) return;
+        const user = ctx.context.session?.user;
+        if (!user || !allowPasskeyMail(user.id)) return;
+        const url = new URL("/account/", config.baseURL).href;
+        const text = "A passkey was added to your Mochi account.";
+        const warning = "If it was not you, sign in and remove it on the account page.";
+        void config
+          .sendMail({
+            to: user.email,
+            subject: "A passkey was added to your Mochi account",
+            text: `${text} ${warning}\n\n${url}`,
+            html: mailHtml({
+              title: "New passkey",
+              paragraphs: [text, warning],
+              button: { label: "Your account", url },
+            }),
+          })
+          .catch((error: unknown) => console.error("sending the passkey e-mail failed:", (error as Error).message));
       }),
     },
 
@@ -119,8 +152,9 @@ export function createAuth(config: AuthConfig) {
     account: { accountLinking: { enabled: true } },
 
     session: {
-      expiresIn: 60 * 60 * 24 * 30,
-      updateAge: 60 * 60 * 24,
+      expiresIn: 60 * 60 * 24 * (config.sessionDays ?? sessionDays(undefined)),
+      // must stay shorter than `expiresIn`: a session is only extended this long after the last time
+      updateAge: 60 * 60,
     },
 
     advanced: {
@@ -129,7 +163,16 @@ export function createAuth(config: AuthConfig) {
       // Never let that happen by accident: the checks are always on.
       disableOriginCheck: false,
     },
-    rateLimit: { enabled: true },
+    rateLimit: {
+      enabled: true,
+      // the default, 100 in 10 seconds, would let anybody fill `verifications` with passkey
+      // challenges and a signed-in user send themselves e-mail without end
+      customRules: {
+        "/passkey/generate-authenticate-options": { window: 60, max: 10 },
+        "/passkey/verify-authentication": { window: 60, max: 10 },
+        "/passkey/verify-registration": { window: 60, max: 5 },
+      },
+    },
 
     socialProviders: {
       ...(config.google ? { google: config.google } : {}),
@@ -137,6 +180,14 @@ export function createAuth(config: AuthConfig) {
     },
 
     plugins: [
+      // A passkey is a way back into an existing account, never a way to make one: registering
+      // needs a session less than a day old (plugin and `freshAge` defaults).
+      passkey({
+        rpName: "Mochi",
+        origin: new URL(config.baseURL).origin,
+        // found without typing an address, and the only factor, so PIN or biometrics
+        authenticatorSelection: { residentKey: "required", userVerification: "required" },
+      }),
       magicLink({
         expiresIn: 60 * 10,
         // whoever can read the database must not be able to sign in with a pending link
@@ -243,6 +294,7 @@ export function authConfigFromEnv(env: EnvGetter, sendMail: MailSender): AuthCon
     baseURL: required("BETTER_AUTH_URL"),
     secret: required("BETTER_AUTH_SECRET"),
     sendMail,
+    sessionDays: sessionDays(env.get("SESSION_DAYS")),
     google: provider("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"),
     github: provider("GITHUB_CLIENT_ID", "GITHUB_CLIENT_SECRET"),
   };

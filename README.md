@@ -27,7 +27,8 @@ E-mail in development:
 - Real delivery (no `MAILTRAP_SANDBOX_ID`) needs a verified sending domain; sent messages show up at
   `https://mailtrap.io/sending/email_logs`.
 
-Google and GitHub buttons appear once their client id and secret are set.
+Google and GitHub buttons appear once their client id and secret are set. A signed-in user can add a passkey on the
+account page; `SESSION_DAYS` sets after how many days without use a session ends (1 by default).
 
 ## Scripts
 

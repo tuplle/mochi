@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { missingEnv } from "./required-env";
+import { missingEnv, sessionDays } from "./required-env";
 
 const complete = {
   DATABASE_URL: "postgres://app",
@@ -23,5 +23,16 @@ describe("missingEnv", () => {
     const noMail = { ...complete, MAILTRAP_API_TOKEN: "", MAILTRAP_FROM_EMAIL: "" };
     expect(missingEnv(noMail)).toEqual(["MAILTRAP_API_TOKEN", "MAILTRAP_FROM_EMAIL"]);
     expect(missingEnv({ ...noMail, NODE_ENV: "development" })).toEqual([]);
+  });
+});
+
+describe("sessionDays", () => {
+  it("is one day unless the variable says otherwise", () => {
+    expect([undefined, "", "1", "30", "400"].map(sessionDays)).toEqual([1, 1, 1, 30, 400]);
+  });
+
+  it("refuses anything but a whole number of days a browser keeps a cookie for, naming the variable", () => {
+    for (const value of ["0", "401", "-1", "1.5", "30d", " 7", "abc"])
+      expect(() => sessionDays(value), value).toThrow("SESSION_DAYS");
   });
 });

@@ -990,6 +990,18 @@ try {
     JSON.stringify({ status: unset.status, stderr: unset.stderr.slice(0, 200) }),
   );
 
+  const badSession = spawnSync("node", ["server/entry.fastify.js"], {
+    cwd: ROOT,
+    env: { ...env, PORT: "3998", SESSION_DAYS: "forever" },
+    encoding: "utf8",
+    timeout: 5000,
+  });
+  check(
+    "with an invalid SESSION_DAYS the server does not start and names it",
+    badSession.status === 1 && badSession.stderr.includes("SESSION_DAYS"),
+    JSON.stringify({ status: badSession.status, stderr: badSession.stderr.slice(0, 300) }),
+  );
+
   console.log("## shutdown");
   // what a container gets on every deployment. A request is still being received when the signal
   // arrives, on a connection the client then keeps open, as a proxy does.

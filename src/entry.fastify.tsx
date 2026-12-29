@@ -12,7 +12,7 @@ import { type PlatformNode } from "@qwik.dev/router/middleware/node";
 import Fastify from "fastify";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { missingEnv } from "./lib/required-env";
+import { missingEnv, sessionDays } from "./lib/required-env";
 import { safeUrl } from "./lib/safe-url";
 import FastifyQwik from "./plugins/fastify-qwik";
 
@@ -54,6 +54,7 @@ const start = async () => {
     console.error(`Not starting. Not set: ${missing.join(", ")} (see .env.example)`);
     process.exit(1);
   }
+  sessionDays(process.env.SESSION_DAYS); // throws on a value the server cannot work with
 
   // Create the fastify server
   // https://fastify.dev/docs/latest/Guides/Getting-Started/

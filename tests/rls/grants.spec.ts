@@ -49,6 +49,7 @@ describe("rights of the application roles", () => {
       "mochi_app user_public_profiles": "select",
       "mochi_app users": "select",
       "mochi_auth accounts": all,
+      "mochi_auth passkeys": all,
       "mochi_auth sessions": all,
       "mochi_auth users": all,
       "mochi_auth verifications": all,

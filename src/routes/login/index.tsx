@@ -1,6 +1,7 @@
 import { component$ } from "@qwik.dev/core";
 import { Form, Link, routeAction$, routeLoader$, useLocation, type DocumentHead } from "@qwik.dev/router";
 import { Mascot } from "~/components/mascot";
+import { PasskeySignIn } from "~/components/passkeys";
 import { callAuth } from "~/lib/auth";
 import { getAuth } from "~/lib/auth.server";
 import { loginUrl, safeRedirectPath } from "~/lib/redirect";
@@ -101,7 +102,9 @@ export default component$(() => {
           </div>
         )}
 
-        {(options.value.google || options.value.github) && <div class="divider my-0">or</div>}
+        <div class="divider my-0">or</div>
+
+        <PasskeySignIn redirectTo={options.value.redirectTo} />
 
         <Form action={social} class="grid gap-2 sm:auto-cols-fr sm:grid-flow-col">
           <input type="hidden" name="redirectTo" value={options.value.redirectTo} />

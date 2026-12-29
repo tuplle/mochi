@@ -142,23 +142,44 @@ describe("magic link sign-in", () => {
     expect(session?.user.name).toBe(displayNameFromEmail(email));
   });
 
-  it("a session lasts 30 days, and using it a day later starts them again", async () => {
+  it("a session lasts a day, and using it an hour later starts the day again", async () => {
     const session = () => auth.api.getSession({ headers: new Headers({ cookie }) });
-    const days = async () =>
-      (await rows("select extract(epoch from expires_at - now()) / 86400 as d from sessions where user_id = $1", [userId])).map(
-        (r) => Number(r.d),
+    const hours = async () =>
+      (await rows("select extract(epoch from expires_at - now()) / 3600 as h from sessions where user_id = $1", [userId])).map(
+        (r) => Number(r.h),
       );
     const age = (left: string) => owner.query(`update sessions set expires_at = now() + interval '${left}' where user_id = $1`, [userId]);
-    expect((await days())[0]).toBeCloseTo(30, 2);
+    expect((await hours())[0]).toBeCloseTo(24, 1);
 
-    // used within a day of the last refresh: left alone
-    await age("29 days 12 hours");
+    // used within an hour of the last refresh: left alone
+    await age("23 hours 30 minutes");
     await session();
-    expect((await days())[0]).toBeCloseTo(29.5, 2);
+    expect((await hours())[0]).toBeCloseTo(23.5, 1);
 
-    await age("28 days");
+    await age("22 hours");
     await session();
-    expect((await days())[0]).toBeCloseTo(30, 2);
+    expect((await hours())[0]).toBeCloseTo(24, 1);
+  });
+
+  it("a session lasts as many days as configured", async () => {
+    const longer = createAuth({
+      databaseUrl: urls.auth,
+      baseURL: BASE,
+      secret: "test-secret-" + randomUUID(),
+      sendMail: async (m) => void sent.push(m),
+      sessionDays: 14,
+    });
+    const before = sent.length;
+    await longer.auth.api.signInMagicLink({ body: { email: "long@example.test" }, headers: new Headers() });
+    await vi.waitFor(() => expect(sent.length).toBe(before + 1));
+    const link = sent[before].text.match(/https?:\/\/\S+/)![0];
+    await longer.auth.handler(new Request(link, { headers: { origin: BASE } }));
+    const [{ d }] = await rows(
+      "select extract(epoch from s.expires_at - now()) / 86400 as d from sessions s join users u on u.id = s.user_id where u.email = $1",
+      ["long@example.test"],
+    );
+    expect(Number(d)).toBeCloseTo(14, 2);
+    await longer.pool.end();
   });
 
   it("signing in again with the same e-mail reuses the user", async () => {

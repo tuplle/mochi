@@ -18,6 +18,12 @@ test("takes the database, address and secret from the environment", () => {
   });
 });
 
+test("takes how long a session lasts from SESSION_DAYS", () => {
+  expect(config(complete).sessionDays).toBe(1);
+  expect(config({ ...complete, SESSION_DAYS: "14" }).sessionDays).toBe(14);
+  expect(() => config({ ...complete, SESSION_DAYS: "never" })).toThrow("SESSION_DAYS");
+});
+
 test("names the required variable that is missing", () => {
   for (const key of Object.keys(complete))
     expect(() => config({ ...complete, [key]: "" }), key).toThrow(`${key} is not set`);

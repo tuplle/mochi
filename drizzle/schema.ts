@@ -17,6 +17,7 @@ import {
   numeric,
   date,
   smallint,
+  bigint,
   jsonb,
   timestamp,
   uniqueIndex,
@@ -48,9 +49,9 @@ export const activityVisibilityEnum = pgEnum("activity_visibility", ["owner_safe
 // ============================================================================
 // USERS & AUTHENTICATION (Better Auth)
 // ============================================================================
-// `users`, `sessions`, `accounts` and `verifications` are the Better Auth core
+// `users`, `sessions`, `accounts`, `verifications` and `passkeys` are the Better Auth
 // schema (see src/lib/auth.ts for the model/field mapping). Only the
-// `mochi_auth` role may touch the three auth tables; `mochi_app` reads `users`
+// `mochi_auth` role may touch the auth tables; `mochi_app` reads `users`
 // through RLS and the `user_public_profiles` view.
 
 export const users = pgTable("users", {
@@ -143,6 +144,30 @@ export const verifications = pgTable(
   },
   (table) => ({
     identifierIdx: index("idx_verifications_identifier").on(table.identifier),
+  }),
+);
+
+/** WebAuthn credentials (`@better-auth/passkey`). The property names are the plugin's field names. */
+export const passkeys = pgTable(
+  "passkeys",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    name: text("name"),
+    publicKey: text("public_key").notNull(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    credentialID: text("credential_id").notNull().unique(),
+    // an unsigned 32 bit number: `integer` is too small
+    counter: bigint("counter", { mode: "number" }).notNull(),
+    deviceType: text("device_type").notNull(),
+    backedUp: boolean("backed_up").notNull(),
+    transports: text("transports"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    aaguid: text("aaguid"),
+  },
+  (table) => ({
+    userIdx: index("idx_passkeys_user").on(table.userId),
   }),
 );
 

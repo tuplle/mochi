@@ -1,5 +1,6 @@
 import { component$ } from "@qwik.dev/core";
 import { Link, routeLoader$, type DocumentHead } from "@qwik.dev/router";
+import { sessionDays } from "~/lib/required-env";
 
 /** Who runs this installation: a legal requirement, and different for everybody who deploys the app. */
 export const useController = routeLoader$((ev) => {
@@ -8,9 +9,12 @@ export const useController = routeLoader$((ev) => {
   return name && contact ? { name, contact } : null;
 });
 
+export const useSessionDays = routeLoader$((ev) => sessionDays(ev.env.get("SESSION_DAYS")));
+
 // keep in step with what the code does: the schema, `erase_my_account()` and `exportAccount`
 export default component$(() => {
   const controller = useController();
+  const days = useSessionDays();
 
   return (
     <article class="card bg-base-100 shadow-bloom mx-auto w-full max-w-2xl">
@@ -53,6 +57,10 @@ export default component$(() => {
           </li>
           <li>Each signed-in device: its IP address and how its browser identifies itself.</li>
           <li>
+            Passkeys, if you add one: a public key and identifier, the kind of device or password manager and when you
+            added it. Your fingerprint, face or PIN never leaves your device.
+          </li>
+          <li>
             Sign-in links: If you ask for a sign-in link, your address is kept with that request. The link works for 10
             minutes.
           </li>
@@ -92,20 +100,23 @@ export default component$(() => {
 
         <h2 class="pt-2 text-lg font-semibold">Cookies</h2>
         <p>
-          Only what the site needs: one keeps you signed in, short-lived ones carry a sign-in with Google or GitHub, one
-          remembers for 30 minutes which list you asked to join, and one remembers for a year that you answered the
-          question about your name. There are no tracking cookies.
+          Only what the site needs: one keeps you signed in, short-lived ones carry a sign-in with Google, GitHub or a
+          passkey, one remembers for 30 minutes which list you asked to join, and one remembers for a year that you
+          answered the question about your name. There are no tracking cookies.
         </p>
 
         <h2 class="pt-2 text-lg font-semibold">How long</h2>
         <ul class="list-disc space-y-1 pl-5">
-          <li>A session ends after 30 days without use. Ended sessions are removed when somebody signs in later.</li>
+          <li>
+            A session ends after {days.value === 1 ? "a day" : `${days.value} days`} without use. Ended sessions are
+            removed when somebody signs in later.
+          </li>
           <li>Notices to you are hidden after 30 days and removed afterwards.</li>
           <li>Your account, lists and gifts are kept until you, or the owner of the list, delete them.</li>
           <li>How long server logs are kept depends on how this installation is run.</li>
           <li>
-            Deleting your account removes your e-mail, name, picture, sessions and your own lists. Gifts you share with
-            others are handed over, and gifts already given show “Deleted user”.
+            Deleting your account removes your e-mail, name, picture, sessions, passkeys and your own lists. Gifts you
+            share with others are handed over, and gifts already given show “Deleted user”.
           </li>
         </ul>
 
@@ -119,7 +130,7 @@ export default component$(() => {
           can complain to the data protection authority of your EU country.
         </p>
 
-        <p class="text-neutral pt-2 text-sm">Last updated: 24 December 2026</p>
+        <p class="text-neutral pt-2 text-sm">Last updated: 29 December 2026</p>
       </div>
     </article>
   );

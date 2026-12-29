@@ -42,6 +42,11 @@ const person = async (name: string) => {
   return id;
 };
 const emailOf = async (id: string) => (await admin.query("select email from users where id = $1", [id])).rows[0].email as string;
+const passkey = (userId: string) =>
+  admin.query(
+    "insert into passkeys (public_key, user_id, credential_id, counter, device_type, backed_up) values ('key',$1,$2,0,'multiDevice',true)",
+    [userId, randomUUID()],
+  );
 /** A list of a new owner with the given people on it. */
 const family = async (title: string, ...guests: string[]) => {
   const owner = await person(`${title} owner`);
@@ -207,6 +212,8 @@ describe("erasing an account", () => {
     await markItemReceived(db, other.owner, done);
     await admin.query("insert into sessions (user_id, token, expires_at) values ($1,$2, now() + interval '1 day')", [jan, randomUUID()]);
     await admin.query("insert into accounts (user_id, provider_id, account_id) values ($1,'google',$2)", [jan, randomUUID()]);
+    // the user row stays, so nothing cascades: a kept passkey would still sign the erased account in
+    await passkey(jan);
     await admin.query("insert into list_shares (list_id, token, invited_email) values ($1,$2,$3)", [
       other.listId,
       randomUUID(),
@@ -217,7 +224,7 @@ describe("erasing an account", () => {
 
     const user = (await admin.query("select email, email_verified, display_name, image from users where id = $1", [jan])).rows[0];
     expect(user).toEqual({ email: `deleted-${jan}@deleted.invalid`, email_verified: false, display_name: "Deleted user", image: null });
-    for (const table of ["sessions", "accounts", "list_shares", "join_requests", "notices"]) {
+    for (const table of ["sessions", "accounts", "passkeys", "list_shares", "join_requests", "notices"]) {
       expect((await admin.query(`select 1 from ${table} where user_id = $1`, [jan])).rows, table).toEqual([]);
     }
     expect((await admin.query("select 1 from list_shares where lower(invited_email) = lower($1)", [janEmail])).rows).toEqual([]);
@@ -368,7 +375,11 @@ describe("export", () => {
       [tom],
     );
 
+    await passkey(tom);
+
     const data = await exportAccount(db, authPool, tom);
+    expect(data.passkeys).toMatchObject([{ credential_id: expect.any(String), device_type: "multiDevice", backed_up: true }]);
+    expect(Object.keys(data.passkeys[0])).not.toContain("public_key");
     expect(data.sessions).toMatchObject([{ ip_address: "203.0.113.9", user_agent: "test browser" }]);
     expect(data.notices).toMatchObject([{ kind: "item_removed", list: "Asked", wish: "Oar" }]);
     expect(data.profile.image).toBe("https://img.example/tom.png");

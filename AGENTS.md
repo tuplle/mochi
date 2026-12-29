@@ -106,7 +106,7 @@ The hard problem is **cold start** (the app has no value until a list is shared)
 | Framework | **Qwik v2 + Qwik Router** | Use Qwik v2 (next.qwik.dev) preferable to Qwik v1. Use the **Node adapter with Fastify**, not an edge adapter. |
 | Database | **PostgreSQL** | Relational domain, transactional reservation races, native RLS. MongoDB rejected. |
 | Query layer | **Drizzle ORM + Drizzle Kit** | Closer to SQL than Prisma, light runtime, RLS-friendly. Prisma rejected (Prisma Studio is not needed). |
-| Auth | **Better Auth** (Google, GitHub, e-mail magic link via Mailtrap) | Sessions in the DB. No Qwik integration exists, so `src/routes/api/auth/[...all]` and `plugin@auth.ts` are a thin hand-written wrapper. Same verified e-mail from another provider links to the existing user. |
+| Auth | **Better Auth** (Google, GitHub, e-mail magic link via Mailtrap; passkeys for an existing account) | Sessions in the DB. No Qwik integration exists, so `src/routes/api/auth/[...all]` and `plugin@auth.ts` are a thin hand-written wrapper. Same verified e-mail from another provider links to the existing user. |
 | Deployment | **Containers**: self-managed Kubernetes or GKE/Cloud Run, managed Postgres with normal pooled connections | Edge rejected: no persistent TCP connections, pooling complications, no benefit for a hobby app. |
 | UI | **Tailwind CSS 4 + daisyUI 5** (class-based components, no framework runtime) | Flowbite Qwik was dropped: it targets Qwik v1 (`@builder.io/qwik`) and does not work with Qwik v2. The daisyUI skill lives in `.agents/skills/daisyui/` and must be used when writing markup. |
 | Addresses | App: `https://app.mochi.gift`; presentation site: `https://mochi.gift` | The site on `mochi.gift` describes Mochi and links to the app; it is not built yet. |
@@ -128,6 +128,8 @@ Priority order for this app:
 2. **Side channels:** ordering, timestamps, counts, error messages (see 2.3 rule 8).
 3. **Invite tokens:** long random tokens, revocable, rate-limited lookups, one `list_shares` row per link.
 4. **Auth:** Better Auth does state/PKCE, the Origin check and the `callbackURL` allowlist; `advanced.disableOriginCheck: false` is set explicitly because Better Auth silently skips both checks when `NODE_ENV=test`. Only verified e-mails create users; provider tokens are discarded; magic-link tokens are stored hashed; minimal scopes. Better Auth's `/update-user` is disabled and a magic-link request may not carry a `name`: names are set only through `initialDisplayName` (new account) and `updateDisplayName`. Check every newly enabled Better Auth endpoint for what it lets a user write. **Anonymous-facing flows must go through `callAuth` (`src/lib/auth.ts`), never `auth.api.*`**: direct API calls skip the rate limiter (12 requests sent 12 e-mails in a test).
+   - Sessions end after `SESSION_DAYS` days without use (1 by default; `updateAge` is an hour and must stay shorter than the lifetime, or a session is never extended).
+   - Passkeys (`@better-auth/passkey`, same version as `better-auth`) are a way back into an account, never a way to make one: adding one needs a session less than a day old, PIN or biometrics are required, and the owner is told by e-mail. The browser names nothing (`name` is refused, `update-passkey` is off). Changing the app's host invalidates every passkey.
 5. **Money:** contributors see contribution details only for pools they belong to. **No real payment processing for gifts in v1**; the app only records each member's share (marking a contribution as paid is not built), which avoids PCI scope.
 6. **Web hygiene:** parameterized queries (Drizzle), CSRF protection, rate limiting on auth and reservation endpoints, HTTPS, secure cookie flags, dependency scanning (the Qwik ecosystem is young).
 7. **Logs and client address:** URLs carry share and sign-in tokens, so log them only through `safeUrl`. Errors from `withUserContext` carry the query text, code and message but no values: keep it that way. E-mails are printed to the log only with `NODE_ENV=development` (`pnpm dev`); anywhere else missing Mailtrap settings are an error. The limiter trusts `x-forwarded-for`, so anything handed to `auth.handler` goes through `withClientIp` or `callAuth`. Behind a proxy set `ORIGIN` and `CLIENT_IP_HEADER` (see `.env.example`).
@@ -139,7 +141,7 @@ Priority order for this app:
   - `mochi_admin`: bootstrap superuser, used only by the init script.
   - `mochi_owner`: owns the schema and runs migrations (`DATABASE_URL_MIGRATOR`); **not** a superuser.
   - `mochi_app`: the application at runtime (`DATABASE_URL`); no `SUPERUSER`/`BYPASSRLS`, RLS always applies.
-  - `mochi_auth`: Better Auth only (`DATABASE_URL_AUTH`). It may touch `users`, `sessions`, `accounts`, `verifications` and **nothing else** (plus `take_notice_mails()`, the e-mail queue: it is the only role that may read addresses); `mochi_app` has no access to the three auth tables (no session or OAuth data reachable from product code).
+  - `mochi_auth`: Better Auth only (`DATABASE_URL_AUTH`). It may touch `users`, `sessions`, `accounts`, `verifications`, `passkeys` and **nothing else** (plus `take_notice_mails()`, the e-mail queue: it is the only role that may read addresses); `mochi_app` has no access to the four auth tables (no session, OAuth or passkey data reachable from product code).
 - Changing a function's return type means `DROP` + `CREATE`, which loses its grants: `GRANT EXECUTE ... TO mochi_app` again in the same migration.
 - Tables use `ENABLE`, **not** `FORCE`, row level security. The `SECURITY DEFINER` helpers (owned by `mochi_owner`) rely on the owner's RLS exemption; this is what breaks policy recursion. Never connect the app as `mochi_owner`.
 - Raw queries (`tx.execute(sql...)`) get the `pg` driver's default types since drizzle-orm 1.0.0-rc.6: `timestamp`, `timestamptz` and `date` arrive as `Date`, not string. Cast to `::text` when a string is expected (as `cleared_at` is), or type the field as `Date`.
@@ -169,6 +171,7 @@ Tables (all UUID primary keys):
 
 - `users` (Better Auth `user`): email (unique), email_verified, display_name (= Better Auth `name`), image, invites_at.
 - `sessions`, `accounts` (provider_id + account_id unique; provider tokens are not stored), `verifications`: Better Auth core tables, only `mochi_auth` can access them.
+- `passkeys`: `@better-auth/passkey`'s table (public key, credential id, counter, authenticator type), only for `mochi_auth`. `erase_my_account()` must delete them: the `users` row stays, so nothing cascades.
 - `lists`: owner_id, title, description, event_date (optional).
 - `list_items`: list_id, name, description, url, image_url, price, priority (NULL "nice to have", 1, 2), icon (NULL = gift; keys in `src/lib/wish-icons.ts`, checked by the database), is_cleared, cleared_at. Wishes are ordered by priority, then `created_at`: never by anything reservations could move.
 - `list_shares`: list_id, token (unique), user_id (nullable until claimed), invited_email, status (`pending`/`accepted`/`revoked`), can_reserve, accepted_at, revoked_at. Unique (list_id, user_id).
@@ -193,7 +196,7 @@ An erased account must get nothing new: whatever writes about old data (finished
 ## 6. Privacy (EU)
 
 - **GDPR applies from the first user:** privacy policy, legal basis, data export and deletion; design deletion to cascade cleanly through lists, reservations, contributions.
-- Better Auth stores only e-mail, display name and (optionally) an image URL, plus session metadata (IP, user agent) and the provider identity; provider tokens are discarded.
+- Better Auth stores only e-mail, display name and (optionally) an image URL, plus session metadata (IP, user agent) and the provider identity; provider tokens are discarded. A passkey adds its public key, credential id, authenticator type and date.
 - There is no paid tier and no payment processing (out of scope).
 - Expired sessions (IP, user agent) are deleted when the next one is created (`sessions_expire`).
 - The export's `activity` list is what RLS lets the user read of their own events, without `metadata`. An owner must never get `guest_only` events there, not even the release their own member removal caused.
@@ -219,6 +222,7 @@ An erased account must get nothing new: whatever writes about old data (finished
 | `src/components/wish-text.tsx` | Name, link, priority, price and note of a wish, the same in the owner, guest and visitor views. |
 | `src/components/wish-icon.tsx`, `priority.tsx`, `event-date.tsx` | Icon tile, priority badge and choice, list date (formatted in UTC so server and browser agree). |
 | `src/components/qr-code.tsx`, `open-link.tsx` | QR code of a share link (`uqr`); the field on `/` that opens a pasted link (`invitePath`). |
+| `src/components/passkeys.tsx` | Passkey sign-in button and the account page card; the Better Auth client is loaded on a click. |
 | `src/lib/social.ts`, `public/og.png` | Link preview tags. Nothing about a list goes into them; the invitation page is `noindex`. |
 | `src/components/edit-dialog.tsx`, `wish-fields.tsx` | Edit popover (saved values come back on every open) and the inputs shared by adding and editing a wish. A submit button disabled while the command runs loses the focus: `EditDialog` and `ConfirmAction` give it back. The icon choice is folded by CSS on the chosen radio (`:checked`); `EditDialog` unchecks `data-collapse` boxes on open. |
 | `src/lib/notice-mail.ts` | Sends the queued e-mails, in the background (never awaited: timing must not show how many had a gift). |
@@ -238,16 +242,16 @@ An erased account must get nothing new: whatever writes about old data (finished
 | `src/lib/services/wishlist.ts` | Application services. **Owner functions never read reservation/pool tables; guest functions are the only readers.** All go through `withUserContext`. |
 | `src/lib/commands.ts` | Form-command dispatcher (`runCommand`): maps form fields to services and `UserError` to messages. |
 | `src/routes/plugin@headers.ts`, `src/lib/security-headers.ts` | Security headers. In the built app scripts need the per-request nonce (Qwik adds it to its own); no `form-action` (it would block OAuth redirects). Static files get no headers: set them on the proxy. |
-| `src/lib/required-env.ts` | Variables the server refuses to start without; add new mandatory ones here. |
+| `src/lib/required-env.ts` | Variables the server refuses to start without; add new mandatory ones here. Also `sessionDays` (`SESSION_DAYS`). |
 | `src/routes/privacy/` | Privacy page; the controller comes from the environment. |
 | `src/lib/redirect.ts` | `safeRedirectPath` (open-redirect guard), `loginUrl`, `invitePath`. |
 | `src/routes/` | `layout.tsx` (navbar), `index.tsx` (my lists / create), `login/`, `lists/[id]/` (owner view vs guest view), `account/` (display name, data export, account deletion), `activity/` (feed), `join/[token]/` (public preview + join). Internal links use the canonical trailing slash (`/lists/<id>/`). Destructive commands ask first (`ConfirmAction`, native popover); a command that changed nothing throws `UserError` instead of reporting success. Actions that end the session submit with `reloadDocument` (a client-side redirect to the current page shows nothing new). |
-| `tests/rls/`, `tests/auth/`, `tests/services/`, `tests/helpers/` | Integration tests (`pnpm test.integration`): five roles + owner blindness + pool rules; Better Auth flow and guard rails; services and the owner/guest split. |
+| `tests/rls/`, `tests/auth/`, `tests/services/`, `tests/helpers/` | Integration tests (`pnpm test.integration`): five roles + owner blindness + pool rules; Better Auth flow and guard rails; services and the owner/guest split. `tests/helpers/authenticator.ts` is a software passkey. |
 | `tests/e2e/smoke.mjs` | HTTP end-to-end test against the built server (`pnpm build && pnpm test.e2e`): sign-in, forms, owner blindness over HTTP, cookies, rate limit. |
 | `src/lib/*.spec.ts` | Unit tests (`pnpm test.unit`). |
 | `stryker.unit.config.json`, `stryker.db.config.json` | Mutation tests: modules with unit tests (fast) and the services against the database (slow), each with a `break` threshold. No `incremental` there: with the command runner Stryker does not notice changed tests. A module that can be tested fully without a database belongs in the first. |
 
-Looking at the UI from an agent: if the browser panel is not drawn, drive headless Chromium (not Firefox) with `--headless=new --remote-debugging-port` over the DevTools protocol (Node's `WebSocket`, no new package). Close it with the protocol's `Browser.close`, never by process name (somebody's own browser may be running). Start the built server with `CLIENT_IP_HEADER` so test sign-ins do not share one rate limit.
+Looking at the UI from an agent: if the browser panel is not drawn, drive headless Chromium (not Firefox) with `--headless=new --remote-debugging-port` over the DevTools protocol (Node's `WebSocket`, no new package). Close it with the protocol's `Browser.close`, never by process name (somebody's own browser may be running). Start the built server with `CLIENT_IP_HEADER` so test sign-ins do not share one rate limit. Chromium's virtual authenticator (CDP `WebAuthn.enable`, `addVirtualAuthenticator`) drives passkeys. A closed daisyUI dialog is hidden by `visibility`/`opacity`: a script looking for a button needs `checkVisibility({ visibilityProperty: true, opacityProperty: true })`.
 
 `drizzle-orm` and `drizzle-kit` are pinned to exact versions on purpose: a range like `^1.0.0-rc.6` also matches hash builds such as `1.0.0-rc.5-ab785fc` (semver sorts them higher), so pnpm silently keeps the old build.
 
