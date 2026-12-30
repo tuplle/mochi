@@ -62,7 +62,7 @@
     "eslint": "10.17.0",
     "eslint-plugin-qwik": "^2.0.0-rc.6",
     "globals": "17.15.1",
-    "lucide-static": "^1.95.0",
+    "lucide-static": "^1.96.0",
     "prettier": "3.10.3",
     "prettier-plugin-tailwindcss": "^0.8.1",
     "tailwindcss": "^4.1.4",
