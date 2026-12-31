@@ -164,13 +164,13 @@ describe("inviting by e-mail", () => {
     expect(mail.text).toBe(
       "PicnicOwner invited you to the wishlist “Picnic” on Mochi.\n\n" +
         `Open it here:\n${url}\n\n` +
-        "To reserve a gift or to split one, sign in with this e-mail address (h@example.test).\n\n" +
+        "To see the wishes, sign in with this e-mail address (h@example.test) and join.\n\n" +
         "If you do not know PicnicOwner, ignore this message.\n",
     );
     for (const part of [
       ">PicnicOwner shared a wishlist with you</h1>",
       "PicnicOwner invited you to the wishlist “Picnic” on Mochi.</p>",
-      "sign in with this e-mail address (h@example.test).</p>",
+      "sign in with this e-mail address (h@example.test) and join.</p>",
       `href="${url}"`,
       ">Open the wishlist</a>",
       "If you do not know PicnicOwner, ignore this message.</p>",

@@ -368,7 +368,7 @@ Cards are the main containers. There are no photos and no decoration.
 - **Wish** (`card-body p-4`): icon tile, name (underlined when it has a link), priority badge, price
   as `€89.90` in meta text, note. The owner's actions sit below, aligned right. A guest's **Reserve**
   button or **Reserved** badge sits beside the text. `WishText` draws the text the
-  same way for the owner, a guest, and a visitor.
+  same way for the owner and a guest.
 - **List** (`ListCard`): a gift icon on `base-300`, title, owner's name, description (2 lines), date,
   and counts. The whole card is one link with a `base-200` hover.
 - **Section:** `card-title` and content, for example sharing or account settings.

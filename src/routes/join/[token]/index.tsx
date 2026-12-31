@@ -7,8 +7,6 @@ import { rateLimiter } from "~/lib/rate-limit";
 import { EmptyState } from "~/components/empty-state";
 import { EventDate } from "~/components/event-date";
 import { Mascot } from "~/components/mascot";
-import { WishIcon } from "~/components/wish-icon";
-import { WishText } from "~/components/wish-text";
 import { socialMeta } from "~/lib/social";
 import { loginUrl } from "~/lib/redirect";
 import { currentUserId } from "~/lib/session";
@@ -47,20 +45,19 @@ export const onGet: RequestHandler = async (ev) => {
 };
 
 /**
- * The share link is the onboarding funnel: the list can be looked at without an
- * account. Reservation status is never part of this page (the owner holds their
- * own links and could otherwise peek while signed out).
+ * The share link is the onboarding funnel: without joining, a visitor learns what
+ * the list is and how many wishes it has, not which. Reservation status is never
+ * part of this page (the owner holds their own links and could otherwise peek
+ * while signed out).
  */
 export const useInvite = routeLoader$(async (ev) => {
   const db = getDb(ev.env);
   const userId = currentUserId(ev);
   const list = await publicListByToken(db, ev.params.token);
-  if (!list) {
-    // an accepted invitation is used up: the same link still takes that person to the list
-    const joined = userId ? await joinedListByToken(db, userId, ev.params.token) : null;
-    if (joined) throw ev.redirect(302, `/lists/${joined}/`);
-    ev.status(404);
-  }
+  // whoever has already joined goes to the list, where the wishes are
+  const joined = userId ? await joinedListByToken(db, userId, ev.params.token) : null;
+  if (joined) throw ev.redirect(302, `/lists/${joined}/`);
+  if (!list) ev.status(404);
   return { list, signedIn: !!userId, token: ev.params.token };
 });
 
@@ -117,7 +114,7 @@ export default component$(() => {
 
   return (
     <div class="mx-auto flex w-full max-w-3xl flex-col gap-4">
-      {/* what the list is and what to do here, before the wishes */}
+      {/* what the list is and what to do here; the wishes themselves are for those who join */}
       <div class="card bg-base-100 shadow-bloom">
         <div class="card-body items-center gap-3 text-center wrap-anywhere">
           <Mascot pose="happy" class="w-28" />
@@ -127,6 +124,11 @@ export default component$(() => {
             <EventDate date={list.eventDate} />
           </div>
           {list.description && <div class="text-neutral whitespace-pre-line">{list.description}</div>}
+          <p class="font-bold">
+            {list.wishCount === 0
+              ? m.join_empty()
+              : m.join_wish_count({ wishes: m.count_wishes({ count: list.wishCount }) })}
+          </p>
           <p>{m.join_intro()}</p>
           {list.invitation && <p class="text-neutral text-sm">{m.join_invitation_note()}</p>}
           {signedIn ? (
@@ -145,21 +147,6 @@ export default component$(() => {
           )}
         </div>
       </div>
-
-      {list.items.length === 0 ? (
-        <EmptyState pose="sleepy" title={m.join_empty()} />
-      ) : (
-        <ul class="flex flex-col gap-3">
-          {list.items.map((item) => (
-            <li key={item.id} class="card bg-base-100 shadow-bloom min-w-0">
-              <div class="card-body flex-row gap-3 p-4">
-                <WishIcon icon={item.icon} />
-                <WishText item={item} class="min-w-0 flex-1" />
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
     </div>
   );
 });

@@ -57,8 +57,9 @@ export function PrivacySk({ controller, days }: PrivacyFacts) {
       <h2 class="pt-2 text-lg font-bold">Kto to vidí</h2>
       <ul class="list-disc space-y-1 pl-5">
         <li>
-          Každý, kto má odkaz na zdieľanie tvojho zoznamu, vidí bez prihlásenia zoznam, priania v ňom a tvoje meno.
-          Posielaj ho len tým, ktorí ich majú vidieť.
+          Každý, kto má odkaz na zdieľanie tvojho zoznamu, vidí bez prihlásenia názov, popis a dátum zoznamu, počet
+          prianí a tvoje meno. Po prihlásení sa môže do zoznamu pridať a uvidí aj priania. Posielaj ho len tým, ktorí
+          ich majú vidieť.
         </li>
         <li>
           Ľudia v zozname vidia tvoje zobrazované meno a tí, s ktorými sa skladáš na darček, aj tvoj podiel. Autor
@@ -104,7 +105,7 @@ export function PrivacySk({ controller, days }: PrivacyFacts) {
         spracúvaniu namietať a sťažnosť podať úradu na ochranu osobných údajov vo svojej krajine EÚ.
       </p>
 
-      <p class="text-neutral pt-2 text-sm">Naposledy upravené: 31. decembra 2026</p>
+      <p class="text-neutral pt-2 text-sm">Naposledy upravené: 1. januára 2027</p>
     </>
   );
 }

@@ -536,7 +536,8 @@ export async function removeMember(db: Db, userId: string, listId: string, membe
 }
 
 // ----------------------------------------------------------------------------
-// ANONYMOUS VIEW by share token: items only, never reservation data.
+// ANONYMOUS VIEW by share token: the list and how many wishes it has, never the
+// wishes themselves and never reservation data.
 // ----------------------------------------------------------------------------
 
 export interface PublicListView {
@@ -546,15 +547,8 @@ export interface PublicListView {
   ownerName: string;
   /** Sent to one e-mail address: only that one can join. */
   invitation: boolean;
-  items: {
-    id: string;
-    name: string;
-    icon: string | null;
-    priority: number | null;
-    description: string | null;
-    url: string | null;
-    price: string | null;
-  }[];
+  /** Open wishes. Which ones they are is for those who join. */
+  wishCount: number;
 }
 
 export async function publicListByToken(db: Db, token: string): Promise<PublicListView | null> {
@@ -572,18 +566,8 @@ export async function publicListByToken(db: Db, token: string): Promise<PublicLi
         from guest_view_list_by_token(${token})`),
     )[0];
     if (!list) return null;
-    const items = rows<{
-      id: string;
-      name: string;
-      description: string | null;
-      url: string | null;
-      price: string | null;
-      icon: string | null;
-      priority: number | null;
-    }>(
-      await tx.execute(
-        sql`select id, name, description, url, price::text as price, icon, priority from guest_view_items_by_token(${token})`,
-      ),
+    const [count] = rows<{ wishes: number }>(
+      await tx.execute(sql`select guest_count_items_by_token(${token}) as wishes`),
     );
     return {
       title: list.title,
@@ -591,7 +575,7 @@ export async function publicListByToken(db: Db, token: string): Promise<PublicLi
       eventDate: list.event_date,
       ownerName: list.owner_display_name,
       invitation: list.invitation,
-      items,
+      wishCount: count.wishes,
     };
   });
 }
@@ -606,13 +590,18 @@ export async function acceptShare(db: Db, userId: string, token: string): Promis
   ).catch(translate);
 }
 
-/** The list the caller already joined with this very link: an accepted invitation is used up. */
+/** The list the caller has already joined and this very link leads to; null for its owner and for everybody else. */
 export async function joinedListByToken(db: Db, userId: string, token: string): Promise<string | null> {
   return withUserContext(db, userId, async (tx) => {
     const found = rows<{ list_id: string }>(
       await tx.execute(sql`
+        -- an accepted invitation is used up: it is the caller's own row
         select list_id from list_shares
-        where token = ${token} and user_id = current_app_user_id() and status = 'accepted'`),
+        where token = ${token} and user_id = current_app_user_id() and status = 'accepted'
+        union all
+        -- a link that is still open: RLS shows the list to its owner and its guests only
+        select l.id from guest_view_list_by_token(${token}) v join lists l on l.id = v.list_id
+        where l.owner_id <> current_app_user_id()`),
     )[0];
     return found?.list_id ?? null;
   });

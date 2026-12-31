@@ -1,7 +1,7 @@
 import { formatPrice } from "~/lib/i18n/format";
 import { PriorityBadge } from "./priority";
 
-/** What a wish says, the same for the owner, a guest and a visitor. A plain function, not a component. */
+/** What a wish says, the same for the owner and a guest. A plain function, not a component. */
 export function WishText({
   item,
   class: layout,

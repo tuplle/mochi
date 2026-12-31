@@ -249,7 +249,7 @@ try {
   check(
     "privacy page says who can see a shared list, and what is kept how long",
     [
-      "can see the list, its wishes and your name without signing in",
+      "how many wishes it has and your name without signing in",
       "If you ask for a sign-in link, your address is kept with that request",
       "How long server logs are kept depends on how this installation is run",
     ].every((sentence) => privacy.text.includes(sentence)) && !privacy.text.includes("Everything else is kept"),
@@ -329,13 +329,25 @@ try {
   const visitor = new Client();
   const pub = await visitor.get(joinPath);
   check(
-    "public page shows the list, its items and the owner's name",
-    pub.status === 200 && pub.text.includes("Mountain bike") && /olga-\d+(&#39;|')s list</.test(pub.text),
+    "public page shows the list, its owner's name and how many wishes it has",
+    pub.status === 200 && /olga-\d+(&#39;|')s list</.test(pub.text) && pub.text.includes("On the list: 2 wishes"),
     pub.text.slice(0, 200),
   );
-  check("public page marks a dream wish", pub.text.includes("Dream wish"));
+  // the whole response, the state Qwik serializes into the page included
+  const leaked = ["Mountain bike", "Hostile link", "shop.example", "499.00", "Dream wish", "lucide-camera"].filter(
+    (part) => pub.text.includes(part),
+  );
+  check("public page says nothing about the wishes themselves", leaked.length === 0, leaked.join());
   check("public page shows the list's date", pub.text.includes("12 June 2027"));
-  check("public page shows the wishes' icons", pub.text.includes("lucide-camera") && pub.text.includes("lucide-gift"));
+  const emptyList = new URL((await owner.act("/", { title: "Nothing yet" })).location, BASE).pathname;
+  await owner.act(emptyList, { cmd: "createLink" });
+  const emptyJoin =
+    new URL((await owner.get(emptyList)).text.match(/http:\/\/localhost:3996\/join\/[A-Za-z0-9_-]+/)[0]).pathname + "/";
+  const emptyPage = (await visitor.get(emptyJoin)).text;
+  check(
+    "an empty list says so instead of a number",
+    emptyPage.includes("Nothing on the list yet.") && !emptyPage.includes("On the list:"),
+  );
   console.log("## link previews");
   const tags = (html) => [...html.matchAll(/<meta[^>]*>/g)].map((m) => m[0]).join("\n");
   for (const [name, html] of [
@@ -395,6 +407,12 @@ try {
   page = (await guest.get(listPath)).text;
   check("guest view offers Reserve", page.includes("Reserve"));
   check("guest view is not the owner view", !page.includes("Add to list"));
+  const memberReturns = await guest.get(joinPath);
+  check(
+    "the link takes somebody who already joined straight to the list",
+    memberReturns.status === 302 && memberReturns.location === listPath,
+    `${memberReturns.status} ${memberReturns.location}`,
+  );
   check("shared lists have their own page", (await guest.get("/shared/")).text.includes("Birthday 2027"));
   check(
     "a user with only shared lists finds them from home",
@@ -1202,10 +1220,15 @@ try {
   await zuzana.act(skList, { cmd: "invite", email: `priatelia-${stamp}@example.test` });
   const skJoin =
     new URL((await zuzana.get(skList)).text.match(/http:\/\/localhost:3996\/join\/[A-Za-z0-9_-]+/)[0]).pathname + "/";
-  await inSlovak("the invitation page", passer, skJoin, "join_intro", "join_signin_button");
+  const skInvite = await inSlovak("the invitation page", passer, skJoin, "join_intro", "join_signin_button");
+  check(
+    "a Slovak visitor is told the number of wishes, not which",
+    skInvite.includes("V zozname: 4 priania") && !/Bicykel|Kniha|Hrnček|Stan\b/.test(skInvite),
+  );
 
   const [jano, fero, eva] = [await person("jano"), await person("fero"), await person("eva")];
-  await inSlovak("the invitation page after sign-in", jano, skJoin, "join_button");
+  const unjoined = await inSlovak("the invitation page after sign-in", jano, skJoin, "join_button");
+  check("signing in without joining shows no wishes either", !/Bicykel|Kniha|Hrnček|Stan\b/.test(unjoined));
   for (const guestOfZuzana of [jano, fero, eva]) await guestOfZuzana.act(skJoin, {}, "Join this list");
   await inSlovak("a list with free wishes", jano, skList, "guest_reserve", "guest_leave");
   const wishes = values((await jano.get(skList)).text, "itemId"); // Bicykel, Kniha, Hrnček, Stan

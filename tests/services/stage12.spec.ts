@@ -77,16 +77,15 @@ describe("receiving a gift", () => {
 });
 
 describe("wish icons", () => {
-  it("shows the chosen icon to the owner, the guest and the visitor of the link; anything else is the gift", async () => {
+  it("shows the chosen icon to the owner and the guest; anything else is the gift", async () => {
     const ida = await person("Ida");
-    const { owner, listId, token } = await family("Icons", ida);
+    const { owner, listId } = await family("Icons", ida);
     const bike = await wish(owner, listId, { name: "Bike", icon: "bike" });
     await wish(owner, listId, { name: "Box", icon: "gift" });
     await wish(owner, listId, { name: "Odd", icon: "constructor" });
     const icons = async () => Object.fromEntries((await items(owner, listId)).map((i) => [i.name, i.icon]));
     expect(await icons()).toEqual({ Bike: "bike", Box: null, Odd: null });
     expect((await guestListView(db, ida, listId))!.items.find((i) => i.id === bike)!.icon).toBe("bike");
-    expect((await publicListByToken(db, token))!.items.find((i) => i.id === bike)!.icon).toBe("bike");
 
     await updateItem(db, owner, bike, { name: "Bike", icon: "book" });
     expect((await icons()).Bike).toBe("book");
@@ -130,9 +129,9 @@ describe("the event date of a list", () => {
 });
 
 describe("priority of a wish", () => {
-  it("puts the more wanted first for the owner, the guest and the visitor of the link", async () => {
+  it("puts the more wanted first for the owner and the guest", async () => {
     const kim = await person("Kim");
-    const { owner, listId, token } = await family("Priority", kim);
+    const { owner, listId } = await family("Priority", kim);
     await wish(owner, listId, { name: "Old" });
     await wish(owner, listId, { name: "Really", priority: "1" });
     const dream = await wish(owner, listId, { name: "Dream", priority: "2" });
@@ -144,8 +143,6 @@ describe("priority of a wish", () => {
     expect(mine.map((i) => i.priority)).toEqual([2, 1, null, null, null]);
     expect((await guestListView(db, kim, listId))!.items.map((i) => [i.name, i.priority]).slice(0, 2)).toEqual([["Dream", 2], ["Really", 1]]);
     expect((await guestListView(db, kim, listId))!.items.map((i) => i.name)).toEqual(order);
-    expect((await publicListByToken(db, token))!.items.map((i) => i.name)).toEqual(order);
-    expect((await publicListByToken(db, token))!.items[0].priority).toBe(2);
 
     await updateItem(db, owner, dream, { name: "Dream", priority: "0" });
     expect((await items(owner, listId)).map((i) => i.name)).toEqual(["Really", "Old", "Dream", "Nice", "Junk"]);
@@ -160,12 +157,13 @@ describe("priority of a wish", () => {
     const orders = async () => [
       (await items(owner, listId)).map((i) => i.name),
       (await guestListView(db, lee, listId))!.items.map((i) => i.name),
-      (await publicListByToken(db, token))!.items.map((i) => i.name),
     ];
     const before = await orders();
     expect(before[0]).toEqual(["First", "Second", "Third"]);
     await reserveItem(db, lee, second);
     expect(await orders()).toEqual(before);
+    // the number a visitor of the link is told does not move with reservations either
+    expect((await publicListByToken(db, token))!.wishCount).toBe(3);
     // nor does the time of the last change move a wish
     await updateItem(db, owner, first, { name: "First", priority: "1", price: "5" });
     expect(await orders()).toEqual(before);

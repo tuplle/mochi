@@ -24,6 +24,7 @@ import {
   listRole,
   markItemReceived,
   ownerListView,
+  joinedListByToken,
   publicListByToken,
   removeItem,
   reserveItem,
@@ -136,14 +137,15 @@ describe("lists and items", () => {
 });
 
 describe("sharing by link", () => {
-  it("an anonymous visitor sees the list and items, nothing about reservations", async () => {
+  it("an anonymous visitor sees the list and how many wishes it has, not which", async () => {
     token = await createShareLink(db, user.owner, listId);
     expect(token.length).toBeGreaterThanOrEqual(43); // 256 bits, base64url
 
     const view = await publicListByToken(db, token);
     expect(view).toMatchObject({ title: "Birthday 2027", ownerName: "Olga Owner" });
-    expect(view!.items.map((i) => i.name)).toEqual(["Bike", "Book"]);
-    expect(Object.keys(view!.items[0]).sort()).toEqual(["description", "icon", "id", "name", "price", "priority", "url"]);
+    expect(view!.wishCount).toBe(2);
+    // the whole answer: it goes into the page as it is
+    expect(Object.keys(view!).sort()).toEqual(["description", "eventDate", "invitation", "ownerName", "title", "wishCount"]);
     expect(await publicListByToken(db, "nope")).toBeNull();
     expect(await publicListByToken(db, "x".repeat(500))).toBeNull();
   });
@@ -155,6 +157,11 @@ describe("sharing by link", () => {
     }
     expect(await failure(acceptShare(db, user.owner, token))).toMatchObject({ message: "This is your own list." });
     expect(await failure(acceptShare(db, user.outsider, "bogus"))).toMatchObject({ message: "This link is not valid any more." });
+
+    // the same link takes a member to the list; nobody else, the owner sees what a visitor would
+    expect(await joinedListByToken(db, user.anna, token)).toBe(listId);
+    expect(await joinedListByToken(db, user.outsider, token)).toBeNull();
+    expect(await joinedListByToken(db, user.owner, token)).toBeNull();
 
     // the two views are exclusive: a guest has no owner view, the owner has no guest view
     expect(await ownerListView(db, user.anna, listId)).toBeNull();

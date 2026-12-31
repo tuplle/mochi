@@ -36,7 +36,8 @@ test("a signed-out visitor joins after signing in", async ({ app, signedIn, visi
   const { page } = await visitor();
   await open(page, link);
   await expect(page.getByRole("heading", { name: "Birthday" })).toBeVisible();
-  await expect(page.getByText("Camera", { exact: true })).toBeVisible();
+  await expect(page.getByText("On the list: 2 wishes")).toBeVisible();
+  await expect(page.getByText("Camera")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Reserve" })).toHaveCount(0);
   await expect(page.getByText("Reserved")).toHaveCount(0);
 

@@ -86,7 +86,7 @@ describe("rights of the application roles", () => {
         "can_reserve_item",
         "current_app_user_id",
         "erase_my_account",
-        "guest_view_items_by_token",
+        "guest_count_items_by_token",
         "guest_view_list_by_token",
         "invite_by_email",
         "is_invitation_token",

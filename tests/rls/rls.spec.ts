@@ -482,19 +482,17 @@ describe("role isolation (Better Auth vs application)", () => {
 });
 
 describe("share links (anonymous token path)", () => {
-  it("shows the list and its open items anonymously, with no reservation data", async () => {
+  it("shows the list anonymously, and of its wishes only how many are open", async () => {
     const list = await q(null, `select * from guest_view_list_by_token('${LINK_TOKEN}')`);
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ title: "Birthday", owner_display_name: "Olga Owner" });
-    const items = await q(null, `select * from guest_view_items_by_token('${LINK_TOKEN}')`);
-    expect(items.map((r) => r.name)).toEqual(["Reserved thing", "Free thing"]); // cleared item hidden, stable order
-    for (const row of items) expect(Object.keys(row)).not.toContain("reserved");
-    expect(Object.keys(items[0]).sort()).toEqual(["description", "icon", "id", "image_url", "name", "price", "priority", "url"]);
+    // the reserved and the free one; the received one is not counted
+    expect(await q(null, `select guest_count_items_by_token('${LINK_TOKEN}') as wishes`)).toEqual([{ wishes: 2 }]);
   });
 
   it("an unknown or revoked token yields nothing", async () => {
     expect(await q(null, `select * from guest_view_list_by_token('nope')`)).toEqual([]);
-    expect(await q(null, `select * from guest_view_items_by_token('nope')`)).toEqual([]);
+    expect(await q(null, `select guest_count_items_by_token('nope') as wishes`)).toEqual([{ wishes: 0 }]);
   });
 
   it("accepting a link creates the caller's own membership and keeps the link reusable", async () => {
@@ -521,6 +519,7 @@ describe("share links (anonymous token path)", () => {
   it("a revoked link stops working, existing members keep access", async () => {
     await q(id.owner, `update list_shares set status = 'revoked', revoked_at = now() where id = '${id.link}'`);
     expect(await q(null, `select * from guest_view_list_by_token('${LINK_TOKEN}')`)).toEqual([]);
+    expect(await q(null, `select guest_count_items_by_token('${LINK_TOKEN}') as wishes`)).toEqual([{ wishes: 0 }]);
     expect(await failure(q(id.x, `select accept_share_token('${LINK_TOKEN}')`))).toMatch(/invalid share token/);
     expect(await count(id.newbie, "lists")).toBe(1);
   });
@@ -550,6 +549,7 @@ describe("targeted e-mail invitations", () => {
     // single use: the row is claimed, nobody else can use the token any more
     expect(await failure(q(id.x, `select accept_share_token('${TOKEN}')`))).toMatch(/invalid share token/);
     expect(await q(null, `select * from guest_view_list_by_token('${TOKEN}')`)).toEqual([]);
+    expect(await q(null, `select guest_count_items_by_token('${TOKEN}') as wishes`)).toEqual([{ wishes: 0 }]);
   });
 });
 

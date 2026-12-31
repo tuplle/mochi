@@ -76,8 +76,9 @@ export function PrivacyEn({ controller, days }: PrivacyFacts) {
       <h2 class="pt-2 text-lg font-bold">Who sees it</h2>
       <ul class="list-disc space-y-1 pl-5">
         <li>
-          Anyone who has a share link of your list can see the list, its wishes and your name without signing in. Pass
-          it only to people you want to see them.
+          Anyone who has a share link of your list can see its name, description and date, how many wishes it has and
+          your name without signing in. After signing in they can join the list and see the wishes. Pass it only to
+          people you want to see them.
         </li>
         <li>
           People on a list see your display name, and those in a gift with you also see your share. The owner of a list
@@ -126,7 +127,7 @@ export function PrivacyEn({ controller, days }: PrivacyFacts) {
         complain to the data protection authority of your EU country.
       </p>
 
-      <p class="text-neutral pt-2 text-sm">Last updated: 31 December 2026</p>
+      <p class="text-neutral pt-2 text-sm">Last updated: 1 January 2027</p>
     </>
   );
 }
