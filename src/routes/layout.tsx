@@ -88,7 +88,8 @@ export default component$(() => {
           {viewer.value ? (
             <Link href="/account/" class="btn btn-ghost px-2" title="Your account">
               <Icon svg={CircleUserRound} class="size-6" />
-              <span class="max-w-24 truncate lg:max-w-40">{viewer.value.name}</span>
+              {/* `?.`: Qwik reads this on its own when the session ends, before the branch is gone */}
+              <span class="max-w-24 truncate lg:max-w-40">{viewer.value?.name}</span>
             </Link>
           ) : (
             <Link href="/login/" class="btn btn-soft btn-primary">

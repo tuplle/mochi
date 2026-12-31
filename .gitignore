@@ -29,6 +29,14 @@ logs
 .openchamber
 openchamber
 superpowers
+.superpowers
 .planning
 ui_design
 TASKS.md
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/

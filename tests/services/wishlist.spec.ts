@@ -25,6 +25,7 @@ import {
   markItemReceived,
   ownerListView,
   publicListByToken,
+  removeItem,
   reserveItem,
   revokeShareLink,
   setJoinMode,
@@ -198,6 +199,13 @@ describe("reserving and pools (guest view)", () => {
 
   it("an item can only be reserved once", async () => {
     expect(await failure(reserveItem(db, user.ben, ids.bike))).toMatchObject({ message: "Someone has just reserved this item." });
+  });
+
+  it("a wish the owner removed meanwhile is refused with a message that says so", async () => {
+    await addItem(db, user.owner, listId, { name: "Gone" });
+    const gone = (await ownerListView(db, user.owner, listId))!.items.find((i) => i.name === "Gone")!.id;
+    await removeItem(db, user.owner, gone);
+    expect(await failure(reserveItem(db, user.ben, gone))).toMatchObject({ message: "This wish is no longer on the list." });
   });
 
   it("an open pool: joining splits equally, members see everyone", async () => {

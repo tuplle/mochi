@@ -47,7 +47,8 @@ export default defineConfig(({ command, mode }): UserConfig => {
     //       }
     //     : undefined,
     // an interrupted mutation run leaves a copy of the project behind, with its tests
-    test: { exclude: [...configDefaults.exclude, "**/.stryker-tmp/**"] },
+    // tests/ui is for Playwright (`pnpm test.ui`)
+    test: { exclude: [...configDefaults.exclude, "**/.stryker-tmp/**", "tests/ui/**"] },
     server: {
       headers: {
         // Don't cache the server response in dev mode

@@ -801,6 +801,10 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
 /** Reserves an item: reservation + gift pool + the reserver as organizer, in one transaction. */
 export async function reserveItem(db: Db, userId: string, itemId: string): Promise<void> {
   await withUserContext(db, userId, async (tx) => {
+    // a page can be older than the list: without this the refusal would be the general "not allowed"
+    if (!rows(await tx.execute(sql`select 1 from list_items where id = ${itemId}`)).length) {
+      throw new UserError("This wish is no longer on the list.");
+    }
     const reservationId = rows<{ id: string }>(
       await tx.execute(sql`insert into reservations (item_id, reserved_by) values (${itemId}, ${userId}) returning id`),
     )[0].id;

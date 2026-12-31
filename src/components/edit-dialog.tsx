@@ -1,4 +1,4 @@
-import { component$, Slot, useSignal } from "@qwik.dev/core";
+import { $, component$, Slot, sync$, useSignal } from "@qwik.dev/core";
 import { Form, type ActionStore } from "@qwik.dev/router";
 import type { CommandResult } from "~/lib/commands";
 
@@ -35,21 +35,27 @@ export const EditDialog = component$<{
         class="modal modal-bottom sm:modal-middle"
         role="dialog"
         aria-label={title}
-        onToggle$={(event, el) => {
-          if (event.newState !== "open") return;
-          error.value = "";
-          // what was unfolded the last time is folded again
-          for (const box of el.querySelectorAll<HTMLInputElement>("[data-collapse]")) box.checked = false;
-          for (const field of el.querySelectorAll<HTMLInputElement>("[data-saved]")) {
-            // a radio group marks only its saved choice
-            if (field.type === "radio") field.checked = true;
-            else field.value = field.dataset.saved!;
-          }
-          // a radio group of a new record has no choice until now
-          for (const radio of el.querySelectorAll<HTMLInputElement>("[data-default]")) {
-            if (!el.querySelector(`input[name="${radio.name}"]:checked`)) radio.checked = true;
-          }
-        }}
+        onToggle$={[
+          // `sync$`: it has to run with the click. A handler that is still being downloaded would run
+          // over what has been typed in the meantime
+          sync$((event: ToggleEvent, el: HTMLElement) => {
+            if (event.newState !== "open") return;
+            // what was unfolded the last time is folded again
+            for (const box of el.querySelectorAll<HTMLInputElement>("[data-collapse]")) box.checked = false;
+            for (const field of el.querySelectorAll<HTMLInputElement>("[data-saved]")) {
+              // a radio group marks only its saved choice
+              if (field.type === "radio") field.checked = true;
+              else field.value = field.dataset.saved!;
+            }
+            // a radio group of a new record has no choice until now
+            for (const radio of el.querySelectorAll<HTMLInputElement>("[data-default]")) {
+              if (!el.querySelector(`input[name="${radio.name}"]:checked`)) radio.checked = true;
+            }
+          }),
+          $((event: ToggleEvent) => {
+            if (event.newState === "open") error.value = "";
+          }),
+        ]}
       >
         <div class="modal-box whitespace-normal">
           <h3 class="pb-3 text-lg font-bold">{title}</h3>

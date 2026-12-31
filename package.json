@@ -41,6 +41,7 @@
     "test.auth": "vitest run tests/auth --no-file-parallelism",
     "test.integration": "vitest run tests --no-file-parallelism",
     "test.e2e": "node tests/e2e/smoke.mjs",
+    "test.ui": "playwright test",
     "test.mutation": "stryker run stryker.unit.config.json",
     "test.mutation.db": "stryker run stryker.db.config.json",
     "test.coverage": "vitest run src tests --no-file-parallelism --coverage --coverage.include=\"src/lib/**/*.ts\"",
@@ -49,6 +50,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@fontsource-variable/nunito-sans": "^6.0.1",
+    "@playwright/test": "^1.66.1",
     "@qwik.dev/core": "^2.0.0-rc.6",
     "@qwik.dev/router": "^2.0.0-rc.6",
     "@stryker-mutator/core": "10.2.0",

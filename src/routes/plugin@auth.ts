@@ -17,6 +17,8 @@ export const onRequest: RequestHandler = async (ev) => {
     returnHeaders: true,
   });
   ev.sharedMap.set("session", response);
+  // a page with somebody's lists must not come back from the browser's cache after they signed out
+  if (response) ev.headers.set("cache-control", "no-store");
   // The session cookie is refreshed (sliding expiry) while the user is active.
   forwardSetCookies(ev, headers);
 };
