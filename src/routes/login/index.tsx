@@ -79,34 +79,52 @@ export default component$(() => {
   return (
     <div class="card bg-base-100 shadow-bloom mx-auto w-full max-w-md">
       <div class="card-body gap-4">
-        {!magic.value?.ok && <Mascot pose="happy" class="mx-auto w-28" />}
+        <Mascot pose={magic.value?.ok ? "peeking" : "happy"} class="mx-auto w-28" />
         <h1 class="card-title justify-center text-2xl">Sign in</h1>
-        <p class="text-neutral text-center">
-          {loc.url.searchParams.get("redirectTo")
-            ? "Sign in to continue. We will bring you right back."
-            : "We e-mail you a link, no password needed."}
-        </p>
 
-        {options.value.failed && !magic.value && (
-          <div role="alert" class="alert alert-warning">
-            <span>{options.value.failed}</span>
-          </div>
-        )}
+        {magic.value?.ok ? (
+          <>
+            {/* an alert, not an output: it appears with its text, which a screen reader would skip */}
+            <div role="alert" class="alert alert-success">
+              <span>{magic.value?.message}</span>
+            </div>
+            {/* a plain link: loading the page again brings the empty form back */}
+            <a
+              href={options.value.redirectTo === "/" ? "/login/" : loginUrl(options.value.redirectTo)}
+              class="btn btn-ghost"
+            >
+              Send another link
+            </a>
+          </>
+        ) : (
+          <>
+            <p class="text-neutral text-center">
+              {loc.url.searchParams.get("redirectTo")
+                ? "Sign in to continue. We will bring you right back."
+                : "We e-mail you a link, no password needed."}
+            </p>
 
-        <Form action={magic} class="flex flex-col gap-3">
-          <input type="hidden" name="redirectTo" value={options.value.redirectTo} />
-          <label class="input w-full">
-            <span class="label">E-mail</span>
-            <input type="email" name="email" required autocomplete="email" placeholder="you@example.com" />
-          </label>
-          <button class="btn btn-primary">E-mail me a sign-in link</button>
-        </Form>
+            {options.value.failed && !magic.value && (
+              <div role="alert" class="alert alert-warning">
+                <span>{options.value.failed}</span>
+              </div>
+            )}
 
-        {magic.value?.ok && <Mascot pose="peeking" class="mx-auto w-28" />}
-        {magic.value && (
-          <div role="alert" class={magic.value.ok ? "alert alert-success" : "alert alert-error"}>
-            <span>{magic.value.message}</span>
-          </div>
+            <Form action={magic} class="flex flex-col gap-3">
+              <input type="hidden" name="redirectTo" value={options.value.redirectTo} />
+              <label class="input w-full">
+                <span class="label">E-mail</span>
+                <input type="email" name="email" required autocomplete="email" placeholder="you@example.com" />
+              </label>
+              <button class="btn btn-primary">E-mail me a sign-in link</button>
+            </Form>
+
+            {magic.value && (
+              <div role="alert" class="alert alert-error">
+                <span>{magic.value?.message}</span>
+              </div>
+            )}
+          </>
         )}
 
         <div class="divider my-0">or</div>

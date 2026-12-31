@@ -1,7 +1,7 @@
 import { open } from "./support/actions";
 import { expect, test } from "./support/fixtures";
 
-const REMOVE = /^Remove .+, added \d{4}-\d{2}-\d{2}$/;
+const REMOVE = /^Remove .+, added \d{1,2} [A-Z][a-z]+ \d{4}$/;
 
 test("adds a passkey, signs in with it and removes it", async ({ signedIn, browserName }) => {
   test.skip(browserName !== "chromium", "the virtual authenticator needs the Chrome DevTools protocol");

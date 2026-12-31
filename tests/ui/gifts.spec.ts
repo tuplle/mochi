@@ -12,12 +12,12 @@ test("reserving makes a gift that others join in equal shares", async ({ signedI
 
   await button(anna.page, "Reserve").click();
   await expect(text(anna.page, "Reserved. You are organizing this gift.")).toBeVisible();
-  await expect(text(anna.page, "100 % · €499.00")).toBeVisible();
+  await expect(text(anna.page, "100% · €499.00")).toBeVisible();
 
   await open(ben.page, path);
   await button(ben.page, "Join this gift").click();
   await expect(text(ben.page, "You joined the gift.")).toBeVisible();
-  await expect(text(ben.page, "50 % · €249.50")).toHaveCount(2);
+  await expect(text(ben.page, "50% · €249.50")).toHaveCount(2);
 });
 
 test("the organizer approves and declines requests", async ({ signedIn }) => {
@@ -76,7 +76,7 @@ test("organizing is handed over before leaving", async ({ signedIn }) => {
 
   await open(ben.page, path);
   await expect(text(ben.page, "You are organizing this gift")).toBeVisible();
-  await expect(text(ben.page, "100 % · €499.00")).toBeVisible();
+  await expect(text(ben.page, "100% · €499.00")).toBeVisible();
   await confirm(ben.page, "Leave", "Leave gift");
   await expect(button(ben.page, "Reserve")).toBeVisible();
 });
@@ -116,7 +116,7 @@ test("a received gift is celebrated and becomes history", async ({ signedIn }) =
 
   await open(anna.page, path);
   await anna.page.getByText("Finished gifts you were part of (1)").click();
-  await expect(anna.page.getByText(`${ben.name}: 50 % · €249.50`)).toBeVisible();
+  await expect(anna.page.getByText(`${ben.name}: 50% · €249.50`)).toBeVisible();
 });
 
 test("reserving a wish the owner just removed says so", async ({ signedIn }) => {

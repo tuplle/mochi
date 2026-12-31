@@ -14,7 +14,7 @@ import { getDb } from "~/lib/db/server";
 import { closeNameCard, currentSession, currentUserId, nameCardClosed } from "~/lib/session";
 import { listMyLists } from "~/lib/services/wishlist";
 import { socialMeta } from "~/lib/social";
-import { useOpenLink, useRename, useViewer } from "./layout";
+import { useOpenLink, useRename } from "./layout";
 
 export const useMyLists = routeLoader$(async (ev) => {
   const userId = currentUserId(ev);
@@ -60,7 +60,6 @@ export default component$(() => {
   const closeCard = useCloseNameCard();
   const rename = useRename();
   const openLink = useOpenLink();
-  const viewer = useViewer();
 
   if (!lists.value) {
     return (
@@ -136,7 +135,7 @@ export default component$(() => {
             <p class="text-neutral">People on your lists see this name.</p>
             <NameForm rename={rename} value={nameCard.value} />
             <Form action={closeCard}>
-              <button class="btn btn-ghost">Not now</button>
+              <button class="btn btn-ghost -ml-4">Not now</button>
             </Form>
           </div>
         </div>
@@ -170,7 +169,7 @@ export default component$(() => {
       ) : (
         <>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h1 class="min-w-0 text-2xl font-bold wrap-anywhere">{`Hi, ${viewer.value?.name ?? ""}`}</h1>
+            <h1 class="text-2xl font-bold">My lists</h1>
             <EditDialog
               command={create}
               cmd="createList"
@@ -184,16 +183,13 @@ export default component$(() => {
               <EventDateField />
             </EditDialog>
           </div>
-          <section class="flex flex-col gap-3">
-            <h2 class="text-lg font-bold">My lists</h2>
-            <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {owned.map((list) => (
-                <li key={list.id} class="min-w-0">
-                  <ListCard list={list} />
-                </li>
-              ))}
-            </ul>
-          </section>
+          <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {owned.map((list) => (
+              <li key={list.id} class="min-w-0">
+                <ListCard list={list} />
+              </li>
+            ))}
+          </ul>
         </>
       )}
       <div class={["w-full max-w-xl", owned.length === 0 && "self-center"]}>

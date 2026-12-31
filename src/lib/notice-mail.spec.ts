@@ -27,7 +27,7 @@ test("sends one e-mail per person, grouped by list", async () => {
       subject: "Mochi: deleted “Birthday”, “Wedding”",
       text:
         "A list was deleted, and with it these gifts you were part of:\n\n" +
-        "“Birthday”\n- Bike (your share: 33.34 %)\n- Book (your share: 50 %)\n\n" +
+        "“Birthday”\n- Bike (your share: 33.34%)\n- Book (your share: 50%)\n\n" +
         "“Wedding”\n- Vase (no share set)\n",
     },
     {
@@ -36,7 +36,7 @@ test("sends one e-mail per person, grouped by list", async () => {
         />A list was deleted<\/h1><p[^>]*>A list was deleted, and with it these gifts you were part of:<\/p>.*<li>Bike/,
       ),
       subject: "Mochi: deleted “Birthday”",
-      text: "A list was deleted, and with it these gifts you were part of:\n\n“Birthday”\n- Bike (your share: 33.33 %)\n",
+      text: "A list was deleted, and with it these gifts you were part of:\n\n“Birthday”\n- Bike (your share: 33.33%)\n",
     },
   ]);
 });

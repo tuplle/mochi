@@ -15,7 +15,7 @@
     "src/lib/auth.ts",
     "src/lib/db/context.ts"
   ],
-  "ignorePatterns": ["dist", "server", "tmp", "coverage", ".opencode", ".openchamber", ".agents", "ui_design"],
+  "ignorePatterns": ["dist", "server", "tmp", "coverage", ".opencode", ".openchamber", ".agents"],
   "reporters": ["clear-text", "progress", "html", "json"],
   "htmlReporter": { "fileName": "reports/mutation/db.html" },
   "jsonReporter": { "fileName": "reports/mutation/db.json" }

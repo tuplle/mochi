@@ -10,7 +10,7 @@ export function WishText({
 }) {
   return (
     <div class={layout}>
-      <div class="font-medium break-words">
+      <div class="font-bold break-words">
         {item.url ? (
           <a class="link" href={item.url} target="_blank" rel="noopener noreferrer nofollow">
             {item.name}

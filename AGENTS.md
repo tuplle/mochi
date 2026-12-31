@@ -19,7 +19,7 @@ Mochi is a web app for sharing wishlists and coordinating gifts without spoiling
 ### Working conventions
 
 - Use ready-made daisyUI components instead of custom CSS.
-- Look: theme `mochi` in `src/global.css` (the only one; markup uses semantic colours, hex only in the theme, in SVG art and in the e-mails), definition in `ui_design/DESIGN.md`, its screens are inspiration only. Text at least 16px (meta 14px), secondary text `text-neutral`. Buttons: `btn-primary` for the one main action, `btn-soft btn-primary`, `btn-ghost`, `btn-error` / `btn-ghost text-error`; never a bare `btn` (it melts into the canvas), never `btn-sm` / `btn-xs` (touch targets).
+- Look: theme `mochi` in `src/global.css` (the only one; markup uses semantic colours, hex only in the theme, in SVG art and in the e-mails), definition in `DESIGN.md`. Text at least 16px (meta 14px), secondary text `text-neutral`. Buttons: `btn-primary` for the one main action, `btn-soft btn-primary`, `btn-ghost`, `btn-error` / `btn-ghost text-error`; never a bare `btn` (it melts into the canvas), never `btn-sm` / `btn-xs` (touch targets).
 - The mascot has no hands and no bow (gender neutral). On owner pages neither its pose nor anything else may depend on hidden data, and their text must not contain "reserved", "organiz", "Join this gift", "Leave this list" or a percentage (`tests/e2e/smoke.mjs` checks).
 - Use Qwik idioms (`routeLoader$`, `routeAction$`, `server$`), not React habits.
 - Keep the app simple for end users: few new concepts.
@@ -277,6 +277,7 @@ Fixed and covered by `tests/`: policy recursion, pool visibility, `user_public_p
 8. **Qwik and radio buttons.** It draws `checked` / `selected` as properties only, so `form.reset()` unchecks radios drawn in the browser. And on the first redraw after server rendering it sets `checked={false}` again, which undoes what the user chose. So the add-wish radios have **no** `checked` prop, only `data-default`: `EditDialog` checks them when it opens and after `resetOnSuccess`; saved choices of an edit form are restored through `data-saved`. An expression with `x.value` in JSX props is taken for a signal: take `value` apart first (`PriorityField`).
 9. A `devDependency` imported by server code stays external in the Node build and a production install would crash. Put it in `dependencies`, or in `ssr.noExternal` (`adapters/fastify/vite.config.ts`, used for `lucide-static`). The e2e test checks the built imports.
 10. Qwik compiles `{signal.value.name}` inside `signal.value && ...` to its own signal expression, which runs again before the branch is gone: where the value can become `null` on the client (the viewer after the session ended), write `signal.value?.name`.
+11. **A module-level list that holds lucide icons can be filled with `undefined` in the browser.** The built chunks import each other, so it may be evaluated before the icons are assigned (the phone bar lost the "Activity" icon on the first client navigation). Make it a function that is read while rendering (`places` in `layout.tsx`, `icons` in `activity/index.tsx`). `WISH_ICONS` is still a constant: its chunk is in no import cycle today.
 
 ---
 

@@ -44,8 +44,12 @@ export const useOpenLink = routeAction$((data, ev) => {
   return ev.fail(400, {});
 });
 
-/** The places of a signed-in user: a menu on a wide screen, a bar at the bottom of a phone. */
-const PLACES = [
+/**
+ * The places of a signed-in user: a menu on a wide screen, a bar at the bottom of a phone.
+ * A function, not a constant: the built chunks import each other, so a module-level list could
+ * be filled before the icons are there, and a phone lost the icon on the first navigation.
+ */
+const places = () => [
   { href: "/", label: "My lists", short: "My lists", icon: Gift },
   { href: "/shared/", label: "Shared with me", short: "Shared", icon: Users },
   { href: "/activity/", label: "Activity", short: "Activity", icon: History },
@@ -68,12 +72,16 @@ export default component$(() => {
         {viewer.value && (
           <div class="navbar-center max-md:hidden">
             <nav aria-label="Main">
-              <ul class="menu menu-horizontal gap-1">
-                {PLACES.map((place) => (
+              <ul class="menu menu-horizontal gap-1 py-0">
+                {places().map((place) => (
                   <li key={place.href}>
                     <Link
                       href={place.href}
-                      class={path === place.href ? "menu-active bg-info text-info-content font-bold" : undefined}
+                      class={[
+                        // `!`: daisyUI takes the outline of a menu item away, so keyboard users cannot see where they are
+                        "focus-visible:outline-primary py-2.5 focus-visible:outline-2 focus-visible:outline-solid!",
+                        path === place.href && "menu-active bg-info text-info-content font-bold shadow-none",
+                      ]}
                       aria-current={path === place.href ? "page" : undefined}
                     >
                       {place.label}
@@ -120,7 +128,7 @@ export default component$(() => {
       </footer>
       {viewer.value && (
         <nav class="dock md:hidden" aria-label="Main">
-          {PLACES.map((place) => (
+          {places().map((place) => (
             <Link
               key={place.href}
               href={place.href}

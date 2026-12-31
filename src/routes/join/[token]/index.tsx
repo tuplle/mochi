@@ -94,11 +94,13 @@ export default component$(() => {
 
   if (!list) {
     return (
-      <div class="card bg-base-100 shadow-bloom mx-auto w-full max-w-md">
-        <div class="card-body items-center gap-3 text-center">
-          <Mascot pose="surprised" />
-          <h1 class="card-title">This link is not valid any more</h1>
-          <p class="text-neutral">Ask the person who shared the list for a new link.</p>
+      <div class="mx-auto w-full max-w-md">
+        <EmptyState
+          page
+          pose="surprised"
+          title="This link is not valid any more"
+          text="Ask the person who shared the list for a new link."
+        >
           <div class="flex flex-wrap justify-center gap-2">
             <Link href="/" class="btn btn-primary">
               Go to Mochi
@@ -109,7 +111,7 @@ export default component$(() => {
               </Link>
             )}
           </div>
-        </div>
+        </EmptyState>
       </div>
     );
   }
@@ -122,7 +124,7 @@ export default component$(() => {
           <Mascot pose="happy" class="w-28" />
           <div>
             <h1 class="text-2xl font-bold">{list.title}</h1>
-            <p class="text-neutral">{list.ownerName}'s wishlist</p>
+            <p class="text-neutral">{list.ownerName}'s list</p>
             <EventDate date={list.eventDate} />
           </div>
           {list.description && <div class="text-neutral whitespace-pre-line">{list.description}</div>}

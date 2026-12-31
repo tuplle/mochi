@@ -184,8 +184,8 @@ describe("deleting a list", () => {
     expect(sent.map((m) => m.to).sort()).toEqual([await emailOf(hal), await emailOf(ida)].sort());
     const toHal = sent.find((m) => m.to.startsWith("hal-"))!;
     expect(toHal.subject).toContain("Gone");
-    expect(toHal.text).toContain("Canoe (your share: 50 %)");
-    expect(toHal.text).toContain("Paddle (your share: 100 %)");
+    expect(toHal.text).toContain("Canoe (your share: 50%)");
+    expect(toHal.text).toContain("Paddle (your share: 100%)");
     expect(await mail()).toEqual([]); // each notice is mailed once
   });
 });

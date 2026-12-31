@@ -42,7 +42,8 @@ const newestActivity = server$(async function () {
   return userId ? ((await activityFeed(getDb(this.env), userId, 1))[0]?.at ?? "") : "";
 });
 
-const ICONS: Record<FeedEntry["type"], string> = {
+// a function: see `places` in layout.tsx
+const icons = (): Record<FeedEntry["type"], string> => ({
   guest_joined: UserPlus,
   guest_left: UserMinus,
   item_added: Gift,
@@ -57,12 +58,12 @@ const ICONS: Record<FeedEntry["type"], string> = {
   wish_changed: Pencil,
   wish_removed: Trash2,
   list_deleted: Trash2,
-};
+});
 
 /** The list is named under the sentence, so it is not repeated here. */
 function sentence({ type, actorName, itemName, share }: FeedEntry): string {
   const who = actorName ?? "Someone";
-  const mine = share === null ? "" : ` (your share: ${share} %)`;
+  const mine = share === null ? "" : ` (your share: ${share}%)`;
   switch (type) {
     case "guest_joined":
       return `${who} joined your list`;
@@ -138,7 +139,7 @@ export default component$(() => {
             {entries.map((entry) => (
               <li key={entry.id} class="list-row items-center">
                 <span class="bg-base-300 text-primary grid size-10 place-items-center rounded-full">
-                  <Icon svg={ICONS[entry.type]} />
+                  <Icon svg={icons()[entry.type]} />
                 </span>
                 <div class="list-col-grow min-w-0 wrap-anywhere">
                   <div>{sentence(entry)}</div>

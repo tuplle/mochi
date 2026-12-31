@@ -25,7 +25,7 @@ export default component$(() => {
           anybody.
         </p>
 
-        <h2 class="pt-2 text-lg font-semibold">Who is responsible</h2>
+        <h2 class="pt-2 text-lg font-bold">Who is responsible</h2>
         {controller.value ? (
           <p>
             {controller.value.name}, contact:{" "}
@@ -41,7 +41,7 @@ export default component$(() => {
           <p>Whoever runs this installation has not added its contact details yet.</p>
         )}
 
-        <h2 class="pt-2 text-lg font-semibold">What is kept</h2>
+        <h2 class="pt-2 text-lg font-bold">What is kept</h2>
         <ul class="list-disc space-y-1 pl-5">
           <li>
             Your account: e-mail address and display name. If you sign in with Google or GitHub, also your identifier
@@ -70,14 +70,14 @@ export default component$(() => {
           </li>
         </ul>
 
-        <h2 class="pt-2 text-lg font-semibold">Why it is allowed</h2>
+        <h2 class="pt-2 text-lg font-bold">Why it is allowed</h2>
         <p>
           Your account, lists, gifts and sessions are needed to provide the service you ask for (GDPR Art. 6(1)(b)).
           Logs, rate limits and invitations to people without an account rest on the legitimate interest in keeping the
           service safe and letting people share their lists (Art. 6(1)(f)).
         </p>
 
-        <h2 class="pt-2 text-lg font-semibold">Who sees it</h2>
+        <h2 class="pt-2 text-lg font-bold">Who sees it</h2>
         <ul class="list-disc space-y-1 pl-5">
           <li>
             Anyone who has a share link of your list can see the list, its wishes and your name without signing in. Pass
@@ -98,14 +98,14 @@ export default component$(() => {
           </li>
         </ul>
 
-        <h2 class="pt-2 text-lg font-semibold">Cookies</h2>
+        <h2 class="pt-2 text-lg font-bold">Cookies</h2>
         <p>
           Only what the site needs: one keeps you signed in, short-lived ones carry a sign-in with Google, GitHub or a
           passkey, one remembers for 30 minutes which list you asked to join, and one remembers for a year that you
           answered the question about your name. There are no tracking cookies.
         </p>
 
-        <h2 class="pt-2 text-lg font-semibold">How long</h2>
+        <h2 class="pt-2 text-lg font-bold">How long</h2>
         <ul class="list-disc space-y-1 pl-5">
           <li>
             A session ends after {days.value === 1 ? "a day" : `${days.value} days`} without use. Ended sessions are
@@ -120,7 +120,7 @@ export default component$(() => {
           </li>
         </ul>
 
-        <h2 class="pt-2 text-lg font-semibold">Your rights</h2>
+        <h2 class="pt-2 text-lg font-bold">Your rights</h2>
         <p>
           You can download your data, change your name and delete your account on the{" "}
           <Link href="/account/" class="link">

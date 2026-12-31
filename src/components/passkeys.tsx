@@ -5,6 +5,7 @@
 import { component$, useSignal } from "@qwik.dev/core";
 import type { ActionStore } from "@qwik.dev/router";
 import { ConfirmAction } from "./confirm-action";
+import { formatDay } from "~/lib/format-day";
 
 const client = async () => {
   const [{ createAuthClient }, { passkeyClient }] = await Promise.all([
@@ -87,16 +88,15 @@ export const PasskeyCard = component$<{ passkeys: PasskeyRow[]; remove: ActionSt
                   <div>
                     <p class="font-medium">{passkey.label}</p>
                     <p class="text-neutral text-sm">
-                      Added <time dateTime={passkey.added}>{passkey.added}</time>
+                      Added <time dateTime={passkey.added}>{formatDay(passkey.added)}</time>
                     </p>
                   </div>
                   <ConfirmAction
                     command={remove}
                     cmd="removePasskey"
                     fields={{ id: passkey.id }}
-                    buttonClass="btn btn-ghost text-error"
                     label="Remove"
-                    ariaLabel={`Remove ${passkey.label}, added ${passkey.added}`}
+                    ariaLabel={`Remove ${passkey.label}, added ${formatDay(passkey.added)}`}
                     title="Remove this passkey?"
                     text="It will no longer sign you in. Delete it on your device too."
                     confirm="Remove"

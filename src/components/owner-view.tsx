@@ -12,6 +12,7 @@ import { QrCode } from "~/components/qr-code";
 import { WishFields } from "~/components/wish-fields";
 import { WishIcon } from "~/components/wish-icon";
 import { WishText } from "~/components/wish-text";
+import { formatDay } from "~/lib/format-day";
 import type { OwnerListView } from "~/lib/services/wishlist";
 import type { CommandAction } from "~/routes/lists/[id]";
 
@@ -26,7 +27,7 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
     return (
       <>
         <header class="flex flex-col gap-2">
-          <Link href="/" class="btn btn-ghost w-fit px-2">
+          <Link href="/" class="btn btn-ghost -ml-2 w-fit px-2">
             <Icon svg={ArrowLeft} />
             My lists
           </Link>
@@ -34,12 +35,14 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
             <h1 class="text-2xl font-bold">{view.list.title}</h1>
             <div class="flex flex-wrap items-center gap-x-2">
               <EventDate date={view.list.eventDate} />
-              {view.list.eventDate && (
+              {view.items.length > 0 && view.list.eventDate && (
                 <span aria-hidden="true" class="text-neutral">
                   ·
                 </span>
               )}
-              <p class="text-neutral text-sm">{view.items.length === 1 ? "1 wish" : `${view.items.length} wishes`}</p>
+              {view.items.length > 0 && (
+                <p class="text-neutral text-sm">{view.items.length === 1 ? "1 wish" : `${view.items.length} wishes`}</p>
+              )}
             </div>
             {view.list.description && <p class="text-neutral whitespace-pre-line">{view.list.description}</p>}
           </div>
@@ -49,7 +52,7 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
               cmd="addItem"
               label="Add a wish"
               title="Add a wish"
-              buttonClass="btn btn-primary"
+              buttonClass={view.items.length === 0 ? "btn btn-soft btn-primary" : "btn btn-primary"}
               submitLabel="Add to list"
               keepOpenOnError
               resetOnSuccess
@@ -96,7 +99,7 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
 
         {view.items.length === 0 ? (
           <EmptyState pose="sleepy" title="Your list is empty">
-            <button type="button" class="btn btn-soft btn-primary" popovertarget="addItem">
+            <button type="button" class="btn btn-primary" popovertarget="addItem">
               Add your first wish
             </button>
           </EmptyState>
@@ -124,7 +127,8 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                       command={command}
                       cmd="receive"
                       fields={{ itemId: item.id }}
-                      buttonClass="btn btn-soft btn-primary"
+                      buttonClass="btn btn-ghost"
+                      confirmClass="btn btn-primary"
                       label="I received it"
                       title={`Did you receive “${item.name}”?`}
                       text="It moves to your received gifts, with the names of anyone who chipped in. This cannot be undone."
@@ -134,7 +138,6 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                       command={command}
                       cmd="removeItem"
                       fields={{ itemId: item.id }}
-                      buttonClass="btn btn-ghost text-error"
                       label="Remove"
                       ariaLabel={`Remove ${item.name}`}
                       title={`Remove “${item.name}”?`}
@@ -173,7 +176,6 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                       command={command}
                       cmd="revokeLink"
                       fields={{ linkId: l.id }}
-                      buttonClass="btn btn-ghost text-error"
                       label="Revoke"
                       title="Revoke this link?"
                       text="Nobody new can join with it. People who already joined keep the list."
@@ -184,7 +186,7 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
               ))}
             <Form action={command}>
               <input type="hidden" name="cmd" value="createLink" />
-              <button class={hasLink ? "btn btn-ghost" : "btn btn-soft btn-primary"}>
+              <button class={hasLink ? "btn btn-ghost -ml-4" : "btn btn-soft btn-primary"}>
                 {hasLink ? "Create another link" : "Create a share link"}
               </button>
             </Form>
@@ -267,7 +269,7 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                     <WishIcon icon={r.icon} />
                     <div class="min-w-0 wrap-anywhere">
                       <div class="font-bold">{r.name}</div>
-                      {r.clearedAt && <div class="text-neutral text-sm">{r.clearedAt.slice(0, 10)}</div>}
+                      {r.clearedAt && <div class="text-neutral text-sm">{formatDay(r.clearedAt.slice(0, 10))}</div>}
                       {r.contributors.length > 0 && <div class="text-neutral">From {r.contributors.join(", ")}</div>}
                     </div>
                   </li>
@@ -281,7 +283,7 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
           <ConfirmAction
             command={command}
             cmd="deleteList"
-            buttonClass="btn btn-ghost text-error"
+            buttonClass="btn btn-ghost text-error -ml-4"
             label="Delete this list"
             title={`Delete “${view.list.title}”?`}
             text="Every wish and received gift on it is deleted for everyone, and the share links stop working. This cannot be undone."

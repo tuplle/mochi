@@ -14,7 +14,7 @@ interface QueuedGift {
   share: string | null;
 }
 
-const shareText = (share: QueuedGift["share"]) => (share === null ? "no share set" : `your share: ${Number(share)} %`);
+const shareText = (share: QueuedGift["share"]) => (share === null ? "no share set" : `your share: ${Number(share)}%`);
 const bullets = (lines: string[]) => lines.map((line) => `- ${line}`).join("\n");
 
 export async function sendNoticeMails(authPool: Pool, sendMail: MailSender): Promise<void> {

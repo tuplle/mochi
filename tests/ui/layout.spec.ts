@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { addWish, createList, join, open, shareLink, wishCard } from "./support/actions";
+import { addWish, createList, join, open, shareLink, sharedList, wishCard } from "./support/actions";
 import { expect, test } from "./support/fixtures";
 
 // without a space there is nowhere to break a line: the worst a name can do
@@ -58,4 +58,18 @@ test("the places are a bottom bar on a phone and a menu on a desktop", async ({ 
   const { width, height } = page.viewportSize()!;
   if (width < 768) expect(box.y + box.height).toBeGreaterThanOrEqual(height - 1);
   else expect(box.y).toBeLessThan(100);
+});
+
+test("icons are still there after moving around without a page load", async ({ signedIn, viewport }) => {
+  const [owner, guest] = [await signedIn("owner"), await signedIn("guest")];
+  await sharedList(owner, [guest], [{ name: "Camera" }]);
+  const { page } = guest;
+  const places = page.getByRole("navigation", { name: "Main" });
+  await open(page, "/");
+
+  await places.getByRole("link", { name: "Activity" }).click();
+  const event = page.getByRole("listitem").filter({ hasText: "added Camera" });
+  await expect(event.locator("svg")).toHaveCount(1);
+  // the menu of a desktop has no icons
+  if (viewport!.width < 768) await expect(places.locator("svg")).toHaveCount(3);
 });

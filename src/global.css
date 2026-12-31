@@ -53,7 +53,7 @@
 
 /* daisyUI sets these to 14px (dock labels to 11px); running text here is 16px and
    meta text 14px. Unlayered on purpose: it wins over the component layers.
-   Buttons stay 14px bold. */
+   Buttons stay 14px semibold. */
 .card-body,
 .list,
 .alert,
@@ -71,6 +71,14 @@
 /* daisyUI's 600 made some page headings lighter than the others */
 .card-title {
   font-weight: 700;
+}
+
+/* daisyUI draws field borders at 20% of the text colour: too faint to see where a field is (WCAG 1.4.11).
+   Not on focus, where daisyUI uses the full colour. */
+.input:not(:focus, :focus-within),
+.textarea:not(:focus, :focus-within),
+.select:not(:focus, :focus-within) {
+  --input-color: color-mix(in oklab, var(--color-base-content) 50%, transparent);
 }
 
 /* a pill is for one line */

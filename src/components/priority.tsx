@@ -29,7 +29,7 @@ export function PriorityField({ saved }: { saved?: number | null }) {
               type="radio"
               name="priority"
               value={value}
-              class="join-item btn not-checked:border-base-300 not-checked:bg-base-100 h-auto min-h-11 min-w-0 flex-1 px-1 py-1 leading-tight forced-colors:checked:border-4"
+              class="join-item btn not-checked:border-base-content/50 not-checked:bg-base-100 h-auto min-h-11 min-w-0 flex-1 px-1 py-1 leading-tight forced-colors:checked:border-4"
               aria-label={label}
               checked={checked}
               data-saved={checked ? value : undefined}

@@ -330,7 +330,7 @@ try {
   const pub = await visitor.get(joinPath);
   check(
     "public page shows the list, its items and the owner's name",
-    pub.status === 200 && pub.text.includes("Mountain bike") && /olga-\d+(&#39;|')s wishlist/.test(pub.text),
+    pub.status === 200 && pub.text.includes("Mountain bike") && /olga-\d+(&#39;|')s list</.test(pub.text),
     pub.text.slice(0, 200),
   );
   check("public page marks a dream wish", pub.text.includes("Dream wish"));
@@ -411,7 +411,7 @@ try {
   await guest.act(listPath, { cmd: "reserve", itemId: bikeId });
   page = (await guest.get(listPath)).text;
   check("guest now organizes the gift", page.includes("You are organizing this gift"));
-  check("guest sees own share of 100 % and the whole price", page.includes("100 % · €499.00"));
+  check("guest sees own share of 100% and the whole price", page.includes("100% · €499.00"));
 
   console.log("## pool forms");
   /** the value of the hidden field `name` in the first form on the list page that contains `near` */
@@ -435,7 +435,7 @@ try {
   const gus = await newGuest("gus");
   const poolId = await field(gus, "poolId");
   await gus.act(listPath, { cmd: "joinPool", poolId });
-  const halves = (html) => html.split("50 % · €249.50").length - 1;
+  const halves = (html) => html.split("50% · €249.50").length - 1;
   check("join an open pool: half each, in percent and euros", halves((await gus.get(listPath)).text) === 2);
 
   /** the user id behind a name in the organizer's "new organizer" list */
@@ -697,7 +697,7 @@ try {
   );
   check(
     "a member finds it in the feed",
-    (await rex.get("/activity/")).text.includes("together with your gift for Binoculars (your share: 100 %)"),
+    (await rex.get("/activity/")).text.includes("together with your gift for Binoculars (your share: 100%)"),
   );
   await sleep(500);
   check(

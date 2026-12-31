@@ -4,10 +4,10 @@ import { ConfirmAction } from "~/components/confirm-action";
 import type { GuestItem, PoolMember } from "~/lib/services/wishlist";
 import type { CommandAction } from "~/routes/lists/[id]";
 
-/** "33.33 % · €166.31"; the amount only when the wish has a price. */
+/** "33.33% · €166.31"; the amount only when the wish has a price. */
 export const splitLabel = (m: PoolMember) => {
   if (m.share === null) return "share not set";
-  return m.amount === null ? `${m.share} %` : `${m.share} % · €${m.amount}`;
+  return m.amount === null ? `${m.share}%` : `${m.share}% · €${m.amount}`;
 };
 
 /** What leaving the gift does, asked before it happens. */
@@ -32,7 +32,6 @@ export const PoolPanel = component$<{ item: GuestItem; command: CommandAction }>
           command={command}
           cmd="leavePool"
           fields={{ poolId: r.poolId }}
-          buttonClass="btn btn-ghost text-error"
           label="Leave"
           title={`Leave the gift for “${item.name}”?`}
           text={leaveText(r.role, r.members.length)}
@@ -98,15 +97,19 @@ export const PoolPanel = component$<{ item: GuestItem; command: CommandAction }>
               <input type="hidden" name="poolId" value={r.poolId} />
               {/* not a `join`: on a phone it squeezed the name out of the select */}
               <div class="flex flex-wrap gap-2">
-                <select class="select min-w-40 flex-1" name="userId" aria-label="New organizer">
-                  {r.members
-                    .filter((m) => !m.isOrganizer)
-                    .map((m) => (
-                      <option key={m.userId} value={m.userId}>
-                        {m.name}
-                      </option>
-                    ))}
-                </select>
+                {/* wide enough for the label and a name; else the button wraps under it */}
+                <label class="select min-w-[min(18rem,100%)] flex-1">
+                  <span class="label">New organizer</span>
+                  <select name="userId" aria-label="New organizer">
+                    {r.members
+                      .filter((m) => !m.isOrganizer)
+                      .map((m) => (
+                        <option key={m.userId} value={m.userId}>
+                          {m.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
                 <button class="btn btn-soft btn-primary">Hand over organizing</button>
               </div>
             </Form>

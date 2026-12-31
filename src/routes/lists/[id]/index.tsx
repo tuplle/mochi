@@ -2,7 +2,7 @@ import { component$ } from "@qwik.dev/core";
 import { Link, routeAction$, routeLoader$, useLocation, type DocumentHead } from "@qwik.dev/router";
 import { Celebration } from "~/components/celebration";
 import { GuestView } from "~/components/guest-view";
-import { Mascot } from "~/components/mascot";
+import { EmptyState } from "~/components/empty-state";
 import { OwnerView } from "~/components/owner-view";
 import { Toast } from "~/components/toast";
 import { mailPendingNotices } from "~/lib/auth.server";
@@ -52,15 +52,17 @@ export default component$(() => {
 
   if (role === "none" || (!owner && !guest)) {
     return (
-      <div class="card bg-base-100 shadow-bloom mx-auto w-full max-w-md">
-        <div class="card-body items-center gap-3 text-center">
-          <Mascot pose="surprised" />
-          <h1 class="card-title">List not found</h1>
-          <p class="text-neutral">It may have been removed, or it is not shared with you.</p>
+      <div class="mx-auto w-full max-w-md">
+        <EmptyState
+          page
+          pose="surprised"
+          title="List not found"
+          text="It may have been removed, or it is not shared with you."
+        >
           <Link href="/" class="btn btn-primary">
             Back to my lists
           </Link>
-        </div>
+        </EmptyState>
       </div>
     );
   }

@@ -19,7 +19,7 @@ export const GuestView = component$<{ view: GuestListView; command: CommandActio
   return (
     <>
       <header class="flex flex-col gap-2">
-        <Link href="/shared/" class="btn btn-ghost w-fit px-2">
+        <Link href="/shared/" class="btn btn-ghost -ml-2 w-fit px-2">
           <Icon svg={ArrowLeft} />
           Shared with me
         </Link>
@@ -51,7 +51,11 @@ export const GuestView = component$<{ view: GuestListView; command: CommandActio
                 <li key={f.id} class="list-row px-0">
                   <div class="min-w-0 wrap-anywhere">
                     <div class="font-bold">{f.name}</div>
-                    <div class="text-neutral">{f.members.map((m) => `${m.name}: ${splitLabel(m)}`).join(", ")}</div>
+                    <ul class="text-neutral">
+                      {f.members.map((m) => (
+                        <li key={m.userId}>{`${m.name}: ${splitLabel(m)}`}</li>
+                      ))}
+                    </ul>
                   </div>
                 </li>
               ))}
@@ -64,7 +68,7 @@ export const GuestView = component$<{ view: GuestListView; command: CommandActio
         <ConfirmAction
           command={command}
           cmd="leaveList"
-          buttonClass="btn btn-ghost text-error"
+          buttonClass="btn btn-ghost text-error -ml-4"
           label="Leave this list"
           title="Leave this list?"
           text={
