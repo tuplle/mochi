@@ -139,3 +139,15 @@ test("a second click while the wish is being sent adds nothing", async ({ signed
   await open(page, path);
   await expect(wishCard(page, "Kettle")).toHaveCount(1);
 });
+
+test("opening a form does not jump into a field, which on a phone would raise the keyboard", async ({ signedIn }) => {
+  const { page } = await signedIn("focus");
+  await createList(page, "Birthday");
+  await page.getByRole("button", { name: "Add a wish", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Add a wish" });
+  await expect(dialog.getByRole("radio", { name: "Nice to have" })).toBeChecked();
+  await expect(dialog.getByRole("textbox", { name: "Name" })).not.toBeFocused();
+  // the keyboard goes on into the form from there
+  await page.keyboard.press("Tab");
+  await expect(dialog.getByRole("textbox", { name: "Name" })).toBeFocused();
+});

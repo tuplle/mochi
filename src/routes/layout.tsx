@@ -62,7 +62,7 @@ export default component$(() => {
         <div class="navbar-start">
           <Link href="/" class="btn btn-ghost gap-2 px-2 text-xl font-extrabold">
             <img src="/favicon.svg" alt="" width={36} height={36} class="size-9" />
-            Mochi
+            <span>Mochi</span>
           </Link>
         </div>
         {viewer.value && (

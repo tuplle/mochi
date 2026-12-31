@@ -10,9 +10,9 @@ export const Toast = component$<{ command: { isRunning: boolean; value?: Command
   return (
     <div class="toast toast-center pointer-events-none z-10 w-full max-w-md max-md:mb-[calc(4rem+env(safe-area-inset-bottom))]">
       {result.ok ? (
-        <div role="status" class="alert alert-success animate-toast">
+        <output class="alert alert-success animate-toast">
           <span>{result.message}</span>
-        </div>
+        </output>
       ) : (
         <div role="alert" class="alert alert-error pointer-events-auto">
           <span class="whitespace-normal">{result.message}</span>

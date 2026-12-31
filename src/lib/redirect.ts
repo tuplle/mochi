@@ -9,9 +9,9 @@ export function safeRedirectPath(value: unknown, fallback = "/"): string {
   // eslint-disable-next-line no-control-regex -- rejecting control characters is the point
   if (/[\u0000-\u001f]/.test(value)) return fallback;
   try {
-    const url = new URL(value, "http://placeholder.invalid");
+    const url = new URL(value, "https://placeholder.invalid");
     // Stryker disable next-line ConditionalExpression: unreachable after the checks above, a second line of defence
-    if (url.origin !== "http://placeholder.invalid") return fallback;
+    if (url.origin !== "https://placeholder.invalid") return fallback;
     // `/..//host` normalizes to `//host`, which a browser reads as another site
     if (url.pathname.startsWith("//")) return fallback;
     return url.pathname + url.search + url.hash;

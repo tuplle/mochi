@@ -19,11 +19,12 @@ export function mailHtml(mail: {
 }): string {
   const { title, paragraphs, button, items = [], footer } = mail;
   const paragraph = (text: string, style = "") => `<p style="margin:0 0 16px;${style}">${escapeHtml(text)}</p>`;
+  const bullets = (lines: string[]) => lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("");
   const list = items
     .map(
       ({ heading, lines }) =>
         `<h2 style="margin:16px 0 4px;font-size:16px">${escapeHtml(heading)}</h2>` +
-        `<ul style="margin:0 0 16px;padding-left:20px">${lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("")}</ul>`,
+        `<ul style="margin:0 0 16px;padding-left:20px">${bullets(lines)}</ul>`,
     )
     .join("");
   // `data-mt-no-track`: Mailtrap leaves the link as it is, it carries a sign-in or invitation token

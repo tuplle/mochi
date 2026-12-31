@@ -192,7 +192,8 @@ export async function listRole(db: Db, userId: string, listId: string): Promise<
     const r = rows<{ is_owner: boolean }>(
       await tx.execute(sql`select owner_id = current_app_user_id() as is_owner from lists where id = ${listId}`),
     )[0];
-    return r ? (r.is_owner ? "owner" : "guest") : null;
+    if (!r) return null;
+    return r.is_owner ? "owner" : "guest";
   });
 }
 
@@ -345,7 +346,10 @@ export async function updateList(db: Db, userId: string, listId: string, input: 
 }
 
 /** 1 "really want it", 2 "dream wish"; anything else is "nice to have", stored as `null`. */
-const cleanPriority = (value: unknown): 1 | 2 | null => (value === "1" ? 1 : value === "2" ? 2 : null);
+const cleanPriority = (value: unknown): 1 | 2 | null => {
+  if (value === "1") return 1;
+  return value === "2" ? 2 : null;
+};
 
 function itemFields(input: Record<string, unknown>) {
   const name = cleanText(input.name, 160);
@@ -454,7 +458,8 @@ export interface Mailing {
   origin: string;
 }
 
-const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]+$/;
+// the labels of the domain exclude the dot: no backtracking
+const EMAIL = /^[^\s@,;<>"]+@[^\s@,;<>".]+(\.[^\s@,;<>".]+)+$/;
 
 /**
  * Sends an invitation only that address can accept. Inviting it again sends the
@@ -649,6 +654,12 @@ export interface GuestListView {
   finished: { id: string; name: string; members: PoolMember[] }[];
 }
 
+/** What the caller is in a pool; `null` for a guest outside it. */
+const poolRole = (item: { is_organizer: boolean | null; is_member: boolean | null }) => {
+  if (item.is_organizer) return "organizer";
+  return item.is_member ? "member" : null;
+};
+
 export async function guestListView(db: Db, userId: string, listId: string): Promise<GuestListView | null> {
   return withUserContext(db, userId, async (tx) => {
     const list = rows<{
@@ -784,7 +795,7 @@ export async function guestListView(db: Db, userId: string, listId: string): Pro
           ? {
               poolId: i.pool_id,
               joinMode: i.join_mode!,
-              role: i.is_organizer ? "organizer" : i.is_member ? "member" : null,
+              role: poolRole(i),
               hasPendingRequest: !!i.has_request,
               hasApprovedRequest: !!i.has_approved,
               hasDeclinedRequest: !!i.has_declined,

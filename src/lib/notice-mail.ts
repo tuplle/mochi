@@ -14,6 +14,9 @@ interface QueuedGift {
   share: string | null;
 }
 
+const shareText = (share: QueuedGift["share"]) => (share === null ? "no share set" : `your share: ${Number(share)} %`);
+const bullets = (lines: string[]) => lines.map((line) => `- ${line}`).join("\n");
+
 export async function sendNoticeMails(authPool: Pool, sendMail: MailSender): Promise<void> {
   const { rows } = await authPool.query<QueuedGift>("select * from take_notice_mails()");
   const byEmail = new Map<string, QueuedGift[]>();
@@ -23,15 +26,14 @@ export async function sendNoticeMails(authPool: Pool, sendMail: MailSender): Pro
     const lists = [...new Set(gifts.map((g) => g.list_title))];
     const items = lists.map((title) => ({
       heading: `“${title}”`,
-      lines: gifts
-        .filter((g) => g.list_title === title)
-        .map((g) => `${g.item_name} (${g.share === null ? "no share set" : `your share: ${Number(g.share)} %`})`),
+      lines: gifts.filter((g) => g.list_title === title).map((g) => `${g.item_name} (${shareText(g.share)})`),
     }));
     const intro = "A list was deleted, and with it these gifts you were part of:";
-    const text = items.map((i) => `${i.heading}\n${i.lines.map((line) => `- ${line}`).join("\n")}`).join("\n\n");
+    const text = items.map((i) => `${i.heading}\n${bullets(i.lines)}`).join("\n\n");
+    const titles = lists.map((t) => `“${t}”`).join(", ");
     await sendMail({
       to,
-      subject: `Mochi: deleted ${lists.map((t) => `“${t}”`).join(", ")}`,
+      subject: `Mochi: deleted ${titles}`,
       text: `${intro}\n\n${text}\n`,
       html: mailHtml({ title: "A list was deleted", paragraphs: [intro], items }),
     }).catch((error: unknown) => console.error("sending a notice e-mail failed:", (error as Error).message));

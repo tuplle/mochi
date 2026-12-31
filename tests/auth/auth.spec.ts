@@ -46,7 +46,7 @@ async function requestMagicLink(email: string, ip?: string): Promise<string> {
   expect(res.status).toBe(200);
   // the mail is sent without being awaited
   for (let i = 0; i < 50 && sent.length === before; i++) await new Promise((r) => setTimeout(r, 20));
-  expect(sent.length).toBe(before + 1);
+  expect(sent).toHaveLength(before + 1);
   const link = sent[sent.length - 1].text.match(/https?:\/\/\S+/)?.[0];
   expect(link).toBeTruthy();
   return link!;
@@ -171,7 +171,7 @@ describe("magic link sign-in", () => {
     });
     const before = sent.length;
     await longer.auth.api.signInMagicLink({ body: { email: "long@example.test" }, headers: new Headers() });
-    await vi.waitFor(() => expect(sent.length).toBe(before + 1));
+    await vi.waitFor(() => expect(sent).toHaveLength(before + 1));
     const link = sent[before].text.match(/https?:\/\/\S+/)![0];
     await longer.auth.handler(new Request(link, { headers: { origin: BASE } }));
     const [{ d }] = await rows(

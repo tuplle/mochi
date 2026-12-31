@@ -300,7 +300,9 @@ describe("erasing an account", () => {
     const id = await person("Mo");
     const email = await emailOf(id);
     await eraseAccount(db, id);
-    await admin.query("insert into users (email, email_verified, display_name) values ($1,true,'Mo again')", [email]);
+    await expect(
+      admin.query("insert into users (email, email_verified, display_name) values ($1,true,'Mo again')", [email]),
+    ).resolves.toMatchObject({ rowCount: 1 });
   });
 
   it("nobody can erase without being signed in", async () => {

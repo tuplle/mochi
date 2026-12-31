@@ -6,20 +6,12 @@ import { EmptyState } from "~/components/empty-state";
 export default component$(() => {
   const { status } = useHttpStatus();
   const tooMany = status === 429;
+  let text = "Try again in a moment.";
+  if (tooMany) text = "Wait a minute and try again.";
+  else if (status === 403) text = "That could not be sent. Open the page again and retry.";
   return (
     <div class="mx-auto w-full max-w-md">
-      <EmptyState
-        page
-        pose="surprised"
-        title={tooMany ? "Too many requests" : "Something went wrong"}
-        text={
-          tooMany
-            ? "Wait a minute and try again."
-            : status === 403
-              ? "That could not be sent. Open the page again and retry."
-              : "Try again in a moment."
-        }
-      >
+      <EmptyState page pose="surprised" title={tooMany ? "Too many requests" : "Something went wrong"} text={text}>
         <a href="/" class="btn btn-primary">
           Back to Mochi
         </a>

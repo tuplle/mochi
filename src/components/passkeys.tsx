@@ -17,6 +17,12 @@ const client = async () => {
 const UNSUPPORTED = "This browser does not support passkeys.";
 const TOO_MANY = "Too many tries. Wait a minute.";
 
+const addError = (code: unknown, status: number | undefined) => {
+  if (code === "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED")
+    return "This device already has a passkey for your account.";
+  return status === 429 ? TOO_MANY : "The passkey was not added.";
+};
+
 export const PasskeySignIn = component$<{ redirectTo: string }>(({ redirectTo }) => {
   const message = useSignal("");
   const busy = useSignal(false);
@@ -27,7 +33,10 @@ export const PasskeySignIn = component$<{ redirectTo: string }>(({ redirectTo })
         class="btn btn-soft btn-primary"
         disabled={busy.value}
         onClick$={async () => {
-          if (!window.PublicKeyCredential) return void (message.value = UNSUPPORTED);
+          if (!window.PublicKeyCredential) {
+            message.value = UNSUPPORTED;
+            return;
+          }
           message.value = "";
           busy.value = true;
           // it throws when the server or the client's own code cannot be reached
@@ -101,7 +110,10 @@ export const PasskeyCard = component$<{ passkeys: PasskeyRow[]; remove: ActionSt
             class="btn btn-soft btn-primary w-fit"
             disabled={busy.value}
             onClick$={async () => {
-              if (!window.PublicKeyCredential) return void (message.value = UNSUPPORTED);
+              if (!window.PublicKeyCredential) {
+                message.value = UNSUPPORTED;
+                return;
+              }
               message.value = "";
               stale.value = false;
               busy.value = true;
@@ -112,13 +124,11 @@ export const PasskeyCard = component$<{ passkeys: PasskeyRow[]; remove: ActionSt
               busy.value = false;
               const { status } = result.error;
               const code = "code" in result.error ? result.error.code : "";
-              if (code === "SESSION_NOT_FRESH") return void (stale.value = true);
-              message.value =
-                code === "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED"
-                  ? "This device already has a passkey for your account."
-                  : status === 429
-                    ? TOO_MANY
-                    : "The passkey was not added.";
+              if (code === "SESSION_NOT_FRESH") {
+                stale.value = true;
+                return;
+              }
+              message.value = addError(code, status);
             }}
           >
             Add a passkey

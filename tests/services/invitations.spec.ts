@@ -130,12 +130,18 @@ describe("inviting by e-mail", () => {
     const eli = await person("Eli");
     await acceptShare(db, eli.id, await createShareLink(db, owner, listId));
     sent.length = 0;
-    for (const bad of ["", "eli", "a@b", "a@b.cd, e@f.gh", "<a@b.cd>", `${"x".repeat(250)}@b.cd`, undefined])
+    for (const bad of ["", "eli", "a@b", "a@b.cd, e@f.gh", "<a@b.cd>", "a@b..cd", "a@.b.cd", `${"x".repeat(250)}@b.cd`, undefined])
       expect(await failure(invite(owner, listId, bad))).toBe("Write an e-mail address, for example anna@example.com.");
     expect(await failure(invite(owner, listId, ownerEmail))).toBe("That is your own address.");
     for (const who of [eli.id, (await person("Stranger")).id])
       expect(await failure(invite(who, listId, "x@example.test"))).toBe("You are not allowed to do that.");
     expect(sent).toEqual([]);
+  });
+
+  it("takes a plus tag and a subdomain", async () => {
+    const { owner, listId } = await list("Dots");
+    await invite(owner, listId, "a.b+c@sub.example.test");
+    expect(await invitations(owner, listId)).toEqual(["a.b+c@sub.example.test"]);
   });
 
   it("says so when the e-mail could not be sent", async () => {

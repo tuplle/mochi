@@ -22,7 +22,7 @@ export const ConfirmAction = component$<{
   const id = [cmd, ...Object.values(fields ?? {})].join("-");
   return (
     <>
-      <div id={id} popover="auto" class="modal modal-bottom sm:modal-middle" role="dialog" aria-label={title}>
+      <dialog id={id} popover="auto" class="modal modal-bottom sm:modal-middle" aria-label={title}>
         <div class="modal-box whitespace-normal">
           <h3 class="text-lg font-bold">{title}</h3>
           <p class="text-neutral py-2">{text}</p>
@@ -52,7 +52,7 @@ export const ConfirmAction = component$<{
             )}
           </Form>
         </div>
-      </div>
+      </dialog>
       {/* after the dialog: as the last child the button gets the rounded end of a `join` */}
       <button type="button" class={buttonClass ?? "btn btn-ghost"} popovertarget={id} aria-label={ariaLabel}>
         {label}

@@ -29,12 +29,13 @@ export const EditDialog = component$<{
   const error = useSignal("");
   return (
     <>
-      <div
+      <dialog
         id={id}
         popover="auto"
-        class="modal modal-bottom sm:modal-middle"
-        role="dialog"
+        class="modal modal-bottom sm:modal-middle outline-none"
         aria-label={title}
+        // a `<dialog>` would otherwise focus its first field, which raises the keyboard of a phone
+        autofocus
         onToggle$={[
           // `sync$`: it has to run with the click. A handler that is still being downloaded would run
           // over what has been typed in the meantime
@@ -103,7 +104,7 @@ export const EditDialog = component$<{
             </div>
           </Form>
         </div>
-      </div>
+      </dialog>
       <button type="button" class={buttonClass ?? "btn btn-ghost"} popovertarget={id} aria-label={ariaLabel}>
         {label}
       </button>

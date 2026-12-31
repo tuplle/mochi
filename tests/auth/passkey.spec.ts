@@ -68,7 +68,7 @@ function browser() {
     async signInByMail(email: string) {
       const before = sent.length;
       await send("/api/auth/sign-in/magic-link", { email, callbackURL: "/" });
-      await vi.waitFor(() => expect(sent.length).toBe(before + 1));
+      await vi.waitFor(() => expect(sent).toHaveLength(before + 1));
       await send(sent[before].text.match(/https?:\/\/\S+/)![0]);
       sent.length = 0;
     },

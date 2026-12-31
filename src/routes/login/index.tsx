@@ -9,18 +9,19 @@ import { currentUserId, forwardSetCookies } from "~/lib/session";
 
 const baseURL = (ev: { env: { get(k: string): string | undefined } }) => ev.env.get("BETTER_AUTH_URL") ?? "";
 
+/** Better Auth sends a bad or used link back here. */
+const signInError = (code: string | null) =>
+  code === "429"
+    ? "Too many tries. Wait a minute and try again."
+    : "Sign-in did not work. An e-mail link may be old or already used: ask for a new one.";
+
 /** Which sign-in methods are configured, and where to go afterwards. */
 export const useLoginOptions = routeLoader$((ev) => {
   const redirectTo = safeRedirectPath(ev.query.get("redirectTo"));
   if (currentUserId(ev)) throw ev.redirect(302, redirectTo);
   return {
     redirectTo,
-    // Better Auth sends a bad or used link back here
-    failed: ev.query.has("error")
-      ? ev.query.get("error") === "429"
-        ? "Too many tries. Wait a minute and try again."
-        : "Sign-in did not work. An e-mail link may be old or already used: ask for a new one."
-      : null,
+    failed: ev.query.has("error") ? signInError(ev.query.get("error")) : null,
     google: !!(ev.env.get("GOOGLE_CLIENT_ID") && ev.env.get("GOOGLE_CLIENT_SECRET")),
     github: !!(ev.env.get("GITHUB_CLIENT_ID") && ev.env.get("GITHUB_CLIENT_SECRET")),
   };
@@ -28,7 +29,8 @@ export const useLoginOptions = routeLoader$((ev) => {
 
 export const useMagicLink = routeAction$(async (data, ev) => {
   const email = typeof data.email === "string" ? data.email.trim() : "";
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+  // the labels of the domain exclude the dot: no backtracking
+  if (email.length > 254 || !/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email))
     return { ok: false as const, message: "Enter a valid e-mail address." };
   const redirectTo = safeRedirectPath(data.redirectTo);
   try {
@@ -51,7 +53,7 @@ export const useMagicLink = routeAction$(async (data, ev) => {
 });
 
 export const useSocialSignIn = routeAction$(async (data, ev) => {
-  const provider = data.provider === "github" ? "github" : data.provider === "google" ? "google" : null;
+  const provider = data.provider === "google" || data.provider === "github" ? data.provider : null;
   if (!provider) return { ok: false as const, message: "Unknown provider." };
   const redirectTo = safeRedirectPath(data.redirectTo);
   const res = await callAuth(

@@ -5,3 +5,8 @@ allowBuilds:
 
 # Refuse a version whose publishing trust evidence is weaker than that of earlier versions
 trustPolicy: no-downgrade
+
+# @fastify/static still asks for glob 14, which has no fix for two of the advisories.
+# Remove once @fastify/static depends on glob 15.
+overrides:
+  "@fastify/static>glob": ^15.0.14

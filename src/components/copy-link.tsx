@@ -37,6 +37,6 @@ export const CopyLink = component$<{ url: string }>(({ url }) => (
       </button>
     </div>
     {/* outside the button: its name stays "Copy link", so a change inside it would go unannounced */}
-    <span role="status" class="sr-only" />
+    <output class="sr-only" />
   </>
 ));

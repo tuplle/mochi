@@ -89,9 +89,7 @@ export const sessions = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  (table) => ({
-    userIdx: index("idx_sessions_user").on(table.userId),
-  }),
+  (table) => [index("idx_sessions_user").on(table.userId)],
 );
 
 export const accounts = pgTable(
@@ -123,10 +121,10 @@ export const accounts = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  (table) => ({
-    userIdx: index("idx_accounts_user").on(table.userId),
-    uniqueProviderAccount: uniqueIndex("uq_accounts_provider_account").on(table.providerId, table.accountId),
-  }),
+  (table) => [
+    index("idx_accounts_user").on(table.userId),
+    uniqueIndex("uq_accounts_provider_account").on(table.providerId, table.accountId),
+  ],
 );
 
 export const verifications = pgTable(
@@ -142,9 +140,7 @@ export const verifications = pgTable(
       .defaultNow()
       .$onUpdate(() => new Date()),
   },
-  (table) => ({
-    identifierIdx: index("idx_verifications_identifier").on(table.identifier),
-  }),
+  (table) => [index("idx_verifications_identifier").on(table.identifier)],
 );
 
 /** WebAuthn credentials (`@better-auth/passkey`). The property names are the plugin's field names. */
@@ -166,9 +162,7 @@ export const passkeys = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     aaguid: text("aaguid"),
   },
-  (table) => ({
-    userIdx: index("idx_passkeys_user").on(table.userId),
-  }),
+  (table) => [index("idx_passkeys_user").on(table.userId)],
 );
 
 // ============================================================================
@@ -189,9 +183,7 @@ export const lists = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => ({
-    ownerIdx: index("idx_lists_owner").on(table.ownerId),
-  }),
+  (table) => [index("idx_lists_owner").on(table.ownerId)],
 );
 
 export const listItems = pgTable(
@@ -214,15 +206,15 @@ export const listItems = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => ({
-    listIdx: index("idx_list_items_list").on(table.listId),
+  (table) => [
+    index("idx_list_items_list").on(table.listId),
     // NULL is "nice to have"
-    priorityCheck: check("list_items_priority_check", sql`${table.priority} IN (1, 2)`),
-    iconCheck: check(
+    check("list_items_priority_check", sql`${table.priority} IN (1, 2)`),
+    check(
       "list_items_icon_check",
       sql`${table.icon} IN ('gift', 'book', 'headphones', 'music', 'game', 'puzzle', 'art', 'camera', 'computer', 'phone', 'watch', 'jewellery', 'clothes', 'shoes', 'bike', 'sport', 'outdoor', 'travel', 'ticket', 'kitchen', 'drink', 'home', 'garden', 'pet')`,
     ),
-  }),
+  ],
 );
 
 // ============================================================================
@@ -247,11 +239,11 @@ export const listShares = pgTable(
     acceptedAt: timestamp("accepted_at", { withTimezone: true }),
     revokedAt: timestamp("revoked_at", { withTimezone: true }),
   },
-  (table) => ({
-    listIdx: index("idx_list_shares_list").on(table.listId),
-    userIdx: index("idx_list_shares_user").on(table.userId),
-    uniqueListUser: uniqueIndex("uq_list_shares_list_user").on(table.listId, table.userId),
-  }),
+  (table) => [
+    index("idx_list_shares_list").on(table.listId),
+    index("idx_list_shares_user").on(table.userId),
+    uniqueIndex("uq_list_shares_list_user").on(table.listId, table.userId),
+  ],
 );
 
 // ============================================================================
@@ -272,15 +264,15 @@ export const reservations = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
   },
-  (table) => ({
-    itemIdx: index("idx_reservations_item").on(table.itemId),
-    userIdx: index("idx_reservations_user").on(table.reservedBy),
+  (table) => [
+    index("idx_reservations_item").on(table.itemId),
+    index("idx_reservations_user").on(table.reservedBy),
     // Partial unique index: only one ACTIVE reservation per item at a time.
     // Drizzle Kit will emit this as a partial index via `.where(...)`.
-    oneActivePerItem: uniqueIndex("uq_one_active_reservation_per_item")
+    uniqueIndex("uq_one_active_reservation_per_item")
       .on(table.itemId)
       .where(sql`${table.status} = 'active'`),
-  }),
+  ],
 );
 
 // ============================================================================
@@ -303,9 +295,7 @@ export const giftPools = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => ({
-    organizerIdx: index("idx_gift_pools_organizer").on(table.organizerId),
-  }),
+  (table) => [index("idx_gift_pools_organizer").on(table.organizerId)],
 );
 
 export const joinRequests = pgTable(
@@ -322,10 +312,10 @@ export const joinRequests = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     decidedAt: timestamp("decided_at", { withTimezone: true }),
   },
-  (table) => ({
-    poolIdx: index("idx_join_requests_pool").on(table.poolId),
-    uniquePoolUser: uniqueIndex("uq_join_requests_pool_user").on(table.poolId, table.userId),
-  }),
+  (table) => [
+    index("idx_join_requests_pool").on(table.poolId),
+    uniqueIndex("uq_join_requests_pool_user").on(table.poolId, table.userId),
+  ],
 );
 
 export const giftContributions = pgTable(
@@ -346,17 +336,14 @@ export const giftContributions = pgTable(
     status: contributionStatusEnum("status").notNull().default("pending"),
     joinedAt: timestamp("joined_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => ({
-    poolIdx: index("idx_gift_contributions_pool").on(table.poolId),
-    contributorIdx: index("idx_gift_contributions_contributor").on(table.contributorId),
-    uniquePoolContributor: uniqueIndex("uq_gift_contributions_pool_user").on(table.poolId, table.contributorId),
-    percentageRange: check(
-      "chk_share_percentage_range",
-      sql`${table.sharePercentage} > 0 AND ${table.sharePercentage} <= 100`,
-    ),
+  (table) => [
+    index("idx_gift_contributions_pool").on(table.poolId),
+    index("idx_gift_contributions_contributor").on(table.contributorId),
+    uniqueIndex("uq_gift_contributions_pool_user").on(table.poolId, table.contributorId),
+    check("chk_share_percentage_range", sql`${table.sharePercentage} > 0 AND ${table.sharePercentage} <= 100`),
     // sum(share_percentage) <= 100 PER POOL is a cross-row rule: enforced by a
     // deferred constraint trigger (see the rules migration).
-  }),
+  ],
 );
 
 // ============================================================================
@@ -381,11 +368,11 @@ export const activityEvents = pgTable(
     metadata: jsonb("metadata").notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => ({
-    listCreatedIdx: index("idx_activity_events_list").on(table.listId, table.createdAt),
+  (table) => [
+    index("idx_activity_events_list").on(table.listId, table.createdAt),
     // received gifts are looked up by wish, and deleting a wish does the same
-    itemIdx: index("idx_activity_events_item").on(table.itemId),
-  }),
+    index("idx_activity_events_item").on(table.itemId),
+  ],
 );
 
 // ============================================================================
@@ -414,7 +401,5 @@ export const notices = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     mailedAt: timestamp("mailed_at", { withTimezone: true }),
   },
-  (table) => ({
-    userCreatedIdx: index("idx_notices_user").on(table.userId, table.createdAt),
-  }),
+  (table) => [index("idx_notices_user").on(table.userId, table.createdAt)],
 );

@@ -18,7 +18,10 @@ test("the share link can be copied and shown as a QR code", async ({ signedIn, b
 
   await page.getByRole("button", { name: "Show the link as a QR code" }).click();
   const dialog = page.getByRole("dialog", { name: "QR code of the share link" });
-  await expect(dialog.getByRole("img", { name: "QR code" })).toBeVisible();
+  const code = dialog.getByRole("img", { name: "QR code" });
+  await expect(code).toBeVisible();
+  // a picture that does not load is "visible" too, through its alternative text
+  await expect.poll(() => code.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toBeHidden();
 });

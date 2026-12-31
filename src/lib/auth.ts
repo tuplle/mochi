@@ -115,12 +115,10 @@ export function createAuth(config: AuthConfig) {
       before: createAuthMiddleware(async (ctx) => {
         // the app sends no name: a stranger could otherwise choose one for whoever clicks a sign-in
         // link, and a passkey would take free text of any length
-        const name =
-          ctx.path === "/passkey/generate-register-options"
-            ? ctx.query?.name
-            : ctx.path === "/sign-in/magic-link" || ctx.path === "/passkey/verify-registration"
-              ? ctx.body?.name
-              : undefined;
+        let name: unknown;
+        if (ctx.path === "/passkey/generate-register-options") name = ctx.query?.name;
+        else if (ctx.path === "/sign-in/magic-link" || ctx.path === "/passkey/verify-registration")
+          name = ctx.body?.name;
         if (name !== undefined) throw new APIError("BAD_REQUEST", { message: "name is not accepted" });
       }),
       // whoever got into the account for a moment keeps the access with a passkey: tell its owner
@@ -192,7 +190,7 @@ export function createAuth(config: AuthConfig) {
         expiresIn: 60 * 10,
         // whoever can read the database must not be able to sign in with a pending link
         storeToken: "hashed",
-        sendMagicLink: async ({ email, url }) => {
+        sendMagicLink: ({ email, url }) => {
           // silently: the answer must not differ. The order matters, a capped address costs the app nothing.
           if (!allowAddress(email.toLowerCase()) || !allowSignInMail("app")) {
             console.warn("a sign-in e-mail was not sent: limit reached");

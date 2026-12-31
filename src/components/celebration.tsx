@@ -40,7 +40,7 @@ export const Celebration = component$<{ command: { isRunning: boolean; value?: C
         </div>
         <p class="text-neutral pt-2 text-sm">Who paid how much stays private.</p>
         <form method="dialog" class="modal-action justify-center">
-          <button class="btn btn-primary" autofocus>
+          <button type="submit" class="btn btn-primary" autofocus>
             Back to my list
           </button>
         </form>

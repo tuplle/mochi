@@ -22,6 +22,39 @@ export interface ParsedSetCookie {
   };
 }
 
+/** One attribute of a `Set-Cookie` header; unknown ones and unusable values are left out. */
+function applyAttribute(options: ParsedSetCookie["options"], key: string, val: string): void {
+  switch (key) {
+    case "path":
+      options.path = val;
+      break;
+    case "domain":
+      options.domain = val;
+      break;
+    case "max-age": {
+      const n = Number(val);
+      if (Number.isFinite(n)) options.maxAge = n;
+      break;
+    }
+    case "expires": {
+      const d = new Date(val);
+      if (!Number.isNaN(d.getTime())) options.expires = d;
+      break;
+    }
+    case "httponly":
+      options.httpOnly = true;
+      break;
+    case "secure":
+      options.secure = true;
+      break;
+    case "samesite": {
+      const v = val.toLowerCase();
+      if (v === "strict" || v === "lax" || v === "none") options.sameSite = v;
+      break;
+    }
+  }
+}
+
 export function parseSetCookie(header: string): ParsedSetCookie | null {
   const [pair, ...attrs] = header.split(";").map((part) => part.trim());
   const eq = pair.indexOf("=");
@@ -33,35 +66,7 @@ export function parseSetCookie(header: string): ParsedSetCookie | null {
     const key = (i === -1 ? attr : attr.slice(0, i)).trim().toLowerCase();
     // Stryker disable next-line ConditionalExpression,UnaryOperator,StringLiteral: flags ignore the value, the rest have one
     const val = i === -1 ? "" : attr.slice(i + 1).trim();
-    switch (key) {
-      case "path":
-        parsed.options.path = val;
-        break;
-      case "domain":
-        parsed.options.domain = val;
-        break;
-      case "max-age": {
-        const n = Number(val);
-        if (Number.isFinite(n)) parsed.options.maxAge = n;
-        break;
-      }
-      case "expires": {
-        const d = new Date(val);
-        if (!Number.isNaN(d.getTime())) parsed.options.expires = d;
-        break;
-      }
-      case "httponly":
-        parsed.options.httpOnly = true;
-        break;
-      case "secure":
-        parsed.options.secure = true;
-        break;
-      case "samesite": {
-        const v = val.toLowerCase();
-        if (v === "strict" || v === "lax" || v === "none") parsed.options.sameSite = v;
-        break;
-      }
-    }
+    applyAttribute(parsed.options, key, val);
   }
   return parsed;
 }

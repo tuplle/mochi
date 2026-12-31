@@ -12,7 +12,10 @@ export function rateLimiter(max: number, windowMs: number) {
       sweepAt = now + windowMs;
     }
     let window = windows.get(key);
-    if (!window || window.until <= now) windows.set(key, (window = { until: now + windowMs, count: 0 }));
+    if (!window || window.until <= now) {
+      window = { until: now + windowMs, count: 0 };
+      windows.set(key, window);
+    }
     return ++window.count <= max;
   };
   return Object.assign(allow, { size: () => windows.size });

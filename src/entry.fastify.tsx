@@ -26,7 +26,7 @@ const buildDir = join(distDir, "build");
 const assetsDir = join(distDir, "assets");
 
 // Allow for dynamic port and host
-const PORT = parseInt(process.env.PORT ?? "3000");
+const PORT = Number.parseInt(process.env.PORT ?? "3000");
 const HOST = process.env.HOST ?? "0.0.0.0";
 
 // Optional request-aware diagnostics for crashes that escape request boundaries.
@@ -48,38 +48,34 @@ process.on("uncaughtExceptionMonitor", (error, origin) => {
   console.error("Unhandled exception outside request", { origin, error });
 });
 
-const start = async () => {
-  const missing = missingEnv(process.env);
-  if (missing.length) {
-    console.error(`Not starting. Not set: ${missing.join(", ")} (see .env.example)`);
-    process.exit(1);
-  }
-  sessionDays(process.env.SESSION_DAYS); // throws on a value the server cannot work with
+const missing = missingEnv(process.env);
+if (missing.length) {
+  console.error(`Not starting. Not set: ${missing.join(", ")} (see .env.example)`);
+  process.exit(1);
+}
+sessionDays(process.env.SESSION_DAYS); // throws on a value the server cannot work with
 
-  // Create the fastify server
-  // https://fastify.dev/docs/latest/Guides/Getting-Started/
-  const fastify = Fastify({
-    // an address that cannot be decoded never reaches the app: send it to the page for unknown ones
-    frameworkErrors: (_error, _request, reply) => reply.redirect("/not-found/"),
-    // URLs carry share and sign-in tokens: they must not reach the log
-    logger: { serializers: { req: (req) => ({ method: req.method, url: safeUrl(req.url), remoteAddress: req.ip }) } },
+// Create the fastify server
+// https://fastify.dev/docs/latest/Guides/Getting-Started/
+const fastify = Fastify({
+  // an address that cannot be decoded never reaches the app: send it to the page for unknown ones
+  frameworkErrors: (_error, _request, reply) => reply.redirect("/not-found/"),
+  // URLs carry share and sign-in tokens: they must not reach the log
+  logger: { serializers: { req: (req) => ({ method: req.method, url: safeUrl(req.url), remoteAddress: req.ip }) } },
+});
+
+// Handle Qwik Router using a plugin
+await fastify.register(FastifyQwik, { distDir, buildDir, assetsDir });
+
+// Start the fastify server
+await fastify.listen({ port: PORT, host: HOST });
+
+// In a container the server is PID 1, which ignores signals it does not handle. Running requests
+// are finished first; the database pools would keep the process alive, hence the exit.
+for (const signal of ["SIGTERM", "SIGINT"] as const) {
+  process.once(signal, () => {
+    // a connection with a request in it now would otherwise stay open for the whole keep-alive time
+    fastify.server.keepAliveTimeout = 1;
+    void fastify.close().then(() => process.exit(0));
   });
-
-  // Handle Qwik Router using a plugin
-  await fastify.register(FastifyQwik, { distDir, buildDir, assetsDir });
-
-  // Start the fastify server
-  await fastify.listen({ port: PORT, host: HOST });
-
-  // In a container the server is PID 1, which ignores signals it does not handle. Running requests
-  // are finished first; the database pools would keep the process alive, hence the exit.
-  for (const signal of ["SIGTERM", "SIGINT"] as const) {
-    process.once(signal, () => {
-      // a connection with a request in it now would otherwise stay open for the whole keep-alive time
-      fastify.server.keepAliveTimeout = 1;
-      void fastify.close().then(() => process.exit(0));
-    });
-  }
-};
-
-start();
+}

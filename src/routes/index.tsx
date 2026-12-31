@@ -32,10 +32,11 @@ export const useCreateList = routeAction$(async (data, ev) => {
 
 /** The name to suggest changing while it is still the one made up from the e-mail address, else `null`. */
 export const useNameCard = routeLoader$((ev) => {
-  const session = currentSession(ev);
+  const user = currentSession(ev)?.user;
+  if (!user) return null;
   // compared here: the e-mail address never reaches the page
-  if (!session || session.user.name !== displayNameFromEmail(session.user.email)) return null;
-  return nameCardClosed(ev, session.user.id) ? null : session.user.name;
+  if (user.name !== displayNameFromEmail(user.email)) return null;
+  return nameCardClosed(ev, user.id) ? null : user.name;
 });
 
 export const useCloseNameCard = routeAction$((_, ev) => {

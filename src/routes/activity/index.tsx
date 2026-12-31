@@ -115,12 +115,12 @@ export default component$(() => {
       <h1 class="text-2xl font-bold">Activity</h1>
 
       {hasNews.value && (
-        <div role="status" class="alert alert-info">
+        <output class="alert alert-info">
           <span>There is new activity.</span>
           <button type="button" class="btn btn-primary" onClick$={() => location.reload()}>
             Refresh
           </button>
-        </div>
+        </output>
       )}
 
       {feed.value.days.length === 0 && (

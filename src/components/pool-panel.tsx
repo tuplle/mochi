@@ -10,6 +10,14 @@ export const splitLabel = (m: PoolMember) => {
   return m.amount === null ? `${m.share} %` : `${m.share} % · €${m.amount}`;
 };
 
+/** What leaving the gift does, asked before it happens. */
+const leaveText = (role: "organizer" | "member", members: number) => {
+  if (members === 1) return "You are the only one in it, so the wish becomes free again.";
+  return role === "organizer"
+    ? "Hand over organizing to someone else first, then you can leave."
+    : "Your share is given up. The others stay.";
+};
+
 /** A gift the viewer is part of: who is in, what each gives, and what an organizer decides. */
 export const PoolPanel = component$<{ item: GuestItem; command: CommandAction }>(({ item, command }) => {
   const r = item.reservation;
@@ -27,13 +35,7 @@ export const PoolPanel = component$<{ item: GuestItem; command: CommandAction }>
           buttonClass="btn btn-ghost text-error"
           label="Leave"
           title={`Leave the gift for “${item.name}”?`}
-          text={
-            r.members.length === 1
-              ? "You are the only one in it, so the wish becomes free again."
-              : r.role === "organizer"
-                ? "Hand over organizing to someone else first, then you can leave."
-                : "Your share is given up. The others stay."
-          }
+          text={leaveText(r.role, r.members.length)}
           confirm={r.role === "organizer" && r.members.length > 1 ? undefined : "Leave gift"}
         />
       </div>

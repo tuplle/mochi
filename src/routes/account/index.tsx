@@ -33,7 +33,8 @@ export const useRemovePasskey = routeAction$(async (data, ev): Promise<CommandRe
   if (!currentUserId(ev)) throw ev.redirect(302, loginUrl("/account/"));
   try {
     // the endpoint refuses a passkey of somebody else
-    await getAuth(ev.env).api.deletePasskey({ body: { id: String(data.id) }, headers: ev.request.headers });
+    const id = typeof data.id === "string" ? data.id : "";
+    await getAuth(ev.env).api.deletePasskey({ body: { id }, headers: ev.request.headers });
   } catch (error) {
     if (isAPIError(error)) return { ok: false, message: "That passkey is already gone." };
     throw error;

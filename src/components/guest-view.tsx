@@ -88,47 +88,10 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
           <div class="flex items-start gap-3">
             <WishIcon icon={item.icon} />
             <WishText item={item} class="min-w-0 flex-1" />
-            {!r ? (
-              canReserve ? (
-                <Form action={command}>
-                  <input type="hidden" name="cmd" value="reserve" />
-                  <input type="hidden" name="itemId" value={item.id} />
-                  <button class="btn btn-primary">Reserve</button>
-                </Form>
-              ) : (
-                <span class="badge badge-ghost">Available</span>
-              )
-            ) : (
-              <span class="badge badge-neutral">Reserved</span>
-            )}
+            <ReserveState item={item} canReserve={canReserve} command={command} />
           </div>
 
-          {r && !r.role && (
-            <div class="flex flex-wrap items-center gap-2">
-              {r.hasApprovedRequest ? (
-                <PoolButton command={command} poolId={r.poolId} label="Your request was approved: join" primary />
-              ) : r.joinMode === "approval_required" && r.hasPendingRequest ? (
-                // plain text with an icon: an outlined pill looked like a button
-                <p class="text-neutral flex items-center gap-2">
-                  <Icon svg={Clock} />
-                  Request sent, waiting for the organizer
-                </p>
-              ) : r.joinMode === "approval_required" && r.hasDeclinedRequest ? (
-                <p class="text-neutral flex items-center gap-2">
-                  <Icon svg={X} />
-                  The organizer declined your request
-                </p>
-              ) : (
-                canReserve && (
-                  <PoolButton
-                    command={command}
-                    poolId={r.poolId}
-                    label={r.joinMode === "open" ? "Join this gift" : "Ask to join this gift"}
-                  />
-                )
-              )}
-            </div>
-          )}
+          {r && !r.role && <JoinState reservation={r} canReserve={canReserve} command={command} />}
 
           <PoolPanel item={item} command={command} />
         </div>
@@ -136,6 +99,54 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
     );
   },
 );
+
+/** Beside the wish: reserve it, or whether somebody has. */
+const ReserveState = component$<{ item: GuestItem; canReserve: boolean; command: CommandAction }>(
+  ({ item, canReserve, command }) => {
+    if (item.reservation) return <span class="badge badge-neutral">Reserved</span>;
+    if (!canReserve) return <span class="badge badge-ghost">Available</span>;
+    return (
+      <Form action={command}>
+        <input type="hidden" name="cmd" value="reserve" />
+        <input type="hidden" name="itemId" value={item.id} />
+        <button class="btn btn-primary">Reserve</button>
+      </Form>
+    );
+  },
+);
+
+/** For a guest outside the pool: join it, or what became of the request. */
+const JoinState = component$<{
+  reservation: NonNullable<GuestItem["reservation"]>;
+  canReserve: boolean;
+  command: CommandAction;
+}>(({ reservation: r, canReserve, command }) => {
+  const asks = r.joinMode === "approval_required";
+  let content = null;
+  if (r.hasApprovedRequest) {
+    content = <PoolButton command={command} poolId={r.poolId} label="Your request was approved: join" primary />;
+  } else if (asks && r.hasPendingRequest) {
+    // plain text with an icon: an outlined pill looked like a button
+    content = (
+      <p class="text-neutral flex items-center gap-2">
+        <Icon svg={Clock} />
+        Request sent, waiting for the organizer
+      </p>
+    );
+  } else if (asks && r.hasDeclinedRequest) {
+    content = (
+      <p class="text-neutral flex items-center gap-2">
+        <Icon svg={X} />
+        The organizer declined your request
+      </p>
+    );
+  } else if (canReserve) {
+    content = (
+      <PoolButton command={command} poolId={r.poolId} label={asks ? "Ask to join this gift" : "Join this gift"} />
+    );
+  }
+  return <div class="flex flex-wrap items-center gap-2">{content}</div>;
+});
 
 const PoolButton = component$<{ command: CommandAction; poolId: string; label: string; primary?: boolean }>(
   ({ command, poolId, label, primary }) => (

@@ -130,7 +130,7 @@ const confirmed = (html, cmd) => {
       ? (html.match(new RegExp(`name="cmd"[^>]*value="${cmd}"|value="${cmd}"[^>]*name="cmd"`, "g")) ?? [])
       : [];
   const inPopover =
-    html.match(new RegExp(`<div(?=[^>]*\\spopover)[^>]*>(?:(?!</form>)[\\s\\S])*?value="${cmd}"`, "g")) ?? [];
+    html.match(new RegExp(`<dialog(?=[^>]*\\spopover)[^>]*>(?:(?!</form>)[\\s\\S])*?value="${cmd}"`, "g")) ?? [];
   return forms.length > 0 && inPopover.length === forms.length;
 };
 
@@ -318,8 +318,8 @@ try {
   page = (await owner.get(listPath)).text;
   const joinUrl = page.match(/http:\/\/localhost:3996\/join\/[A-Za-z0-9_-]+/)?.[0];
   check("share link shown", !!joinUrl);
-  check("share link offered as a QR code of exactly that link", page.includes(renderSVG(joinUrl, { border: 4 })));
-  check("adding a wish opens in a dialog", /<div(?=[^>]*\spopover)(?=[^>]*id="addItem")/.test(page));
+  check("share link offered as a QR code of exactly that link", page.includes(btoa(renderSVG(joinUrl, { border: 4 }))));
+  check("adding a wish opens in a dialog", /<dialog(?=[^>]*\spopover)(?=[^>]*id="addItem")/.test(page));
   check("the link can be copied", page.includes('aria-label="Copy link"'));
   const listResponse = await owner.get(listPath);
   check("inline scripts on the list page carry the nonce", nonced(listResponse));
