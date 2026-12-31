@@ -54,7 +54,8 @@ test.each([
   ["23503", "violates foreign key constraint", "That is no longer there."],
   ["42501", "permission denied for table lists", "You are not allowed to do that."],
   ["XX000", "new row violates row-level security policy", "You are not allowed to do that."],
-  ["P0001", "a rule of the database", "a rule of the database"],
+  // a message nobody wrote a text for is not shown (see db-messages.spec.ts)
+  ["P0001", "a rule of the database", "Something went wrong. Try again."],
   ["P0002", "list not found", "list not found"],
 ])("database error %s (%s) is shown as: %s", async (code, message, shown) => {
   expect(await raised(createList(failing(code, message), randomUUID(), { title: "x" }))).toEqual({

@@ -1,4 +1,5 @@
 import type { Db } from "./db/client";
+import { m } from "./i18n/m";
 import {
   UserError,
   addItem,
@@ -29,7 +30,7 @@ export type CommandResult =
 type Form = Record<string, unknown>;
 const text = (form: Form, key: string) => (typeof form[key] === "string" ? (form[key] as string) : "");
 const oneOf = <T extends string>(value: string, allowed: readonly T[]): T => {
-  if (!(allowed as readonly string[]).includes(value)) throw new UserError("That is not a valid choice.");
+  if (!(allowed as readonly string[]).includes(value)) throw new UserError(m.error_choice());
   return value as T;
 };
 
@@ -61,46 +62,46 @@ export async function runCommand(db: Db, userId: string, form: Form, mailing?: M
           description: form.description,
           eventDate: form.eventDate,
         });
-        return { ok: true, message: "List saved." };
+        return { ok: true, message: m.ok_list_saved() };
       case "editItem":
         await updateItem(db, userId, text(form, "itemId"), form);
-        return { ok: true, message: "Wish saved." };
+        return { ok: true, message: m.ok_wish_saved() };
       case "addItem":
         await addItem(db, userId, text(form, "listId"), form);
         return { ok: true };
       case "removeItem":
         await removeItem(db, userId, text(form, "itemId"));
-        return { ok: true, message: "Wish removed." };
+        return { ok: true, message: m.ok_wish_removed() };
       case "receive":
         return {
           ok: true,
-          message: "Marked as received.",
+          message: m.ok_received(),
           received: await markItemReceived(db, userId, text(form, "itemId")),
         };
       case "createLink":
         await createShareLink(db, userId, text(form, "listId"));
         return { ok: true };
       case "invite":
-        if (!mailing) throw new UserError("Unknown action.");
+        if (!mailing) throw new UserError(m.error_action());
         await inviteByEmail(db, userId, text(form, "listId"), form.email, mailing);
-        return { ok: true, message: "Invitation sent." };
+        return { ok: true, message: m.ok_invitation_sent() };
       case "revokeLink":
         await revokeShareLink(db, userId, text(form, "linkId"));
-        return { ok: true, message: "The link no longer works." };
+        return { ok: true, message: m.ok_link_revoked() };
       case "removeMember":
         await removeMember(db, userId, text(form, "listId"), text(form, "userId"));
-        return { ok: true, message: "Removed from the list." };
+        return { ok: true, message: m.ok_member_removed() };
       // ---- guest ----
       case "reserve":
         await reserveItem(db, userId, text(form, "itemId"));
-        return { ok: true, message: "Reserved. You are organizing this gift." };
+        return { ok: true, message: m.ok_reserved() };
       case "joinPool": {
         const result = await joinPool(db, userId, text(form, "poolId"));
-        return { ok: true, message: result === "joined" ? "You joined the gift." : "Request sent to the organizer." };
+        return { ok: true, message: result === "joined" ? m.ok_joined_gift() : m.ok_request_sent() };
       }
       case "leavePool":
         await leavePool(db, userId, text(form, "poolId"));
-        return { ok: true, message: "You left the gift." };
+        return { ok: true, message: m.ok_left_gift() };
       case "leaveList":
         await leaveList(db, userId, text(form, "listId"));
         return { ok: true, redirectTo: "/" };
@@ -118,15 +119,15 @@ export async function runCommand(db: Db, userId: string, form: Form, mailing?: M
         return { ok: true };
       case "transfer":
         await transferOrganizer(db, userId, text(form, "poolId"), text(form, "userId"));
-        return { ok: true, message: "You handed the gift over to a new organizer." };
+        return { ok: true, message: m.ok_handed_over() };
       default:
-        throw new UserError("Unknown action.");
+        throw new UserError(m.error_action());
     }
   } catch (e) {
     if (e instanceof UserError) return { ok: false, message: e.message };
     // malformed ids (not a uuid) are the client's mistake, not a server fault
     const code = (e as { cause?: { code?: string } })?.cause?.code;
-    if (code === "22P02") return { ok: false, message: "That item does not exist." };
+    if (code === "22P02") return { ok: false, message: m.error_item_missing() };
     throw e;
   }
 }

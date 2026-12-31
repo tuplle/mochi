@@ -305,6 +305,26 @@ describe("erasing an account", () => {
     ).resolves.toMatchObject({ rowCount: 1 });
   });
 
+  it("forgets the language and the name card", async () => {
+    const id = await person("Lina");
+    await admin.query("update users set locale = 'sk', locale_chosen = true, name_card_closed = true where id = $1", [id]);
+    await eraseAccount(db, id);
+    expect(
+      (await admin.query("select locale, locale_chosen, name_card_closed from users where id = $1", [id])).rows[0],
+    ).toEqual({ locale: null, locale_chosen: false, name_card_closed: false });
+  });
+
+  it("the mail queue says in which language to write", async () => {
+    const id = await person("Sona");
+    await admin.query("update users set locale = 'sk' where id = $1", [id]);
+    await admin.query(
+      "insert into notices (user_id, kind, list_title, item_name) values ($1,'list_deleted','Meniny','Kniha')",
+      [id],
+    );
+    const { rows } = await authPool.query("select * from take_notice_mails()");
+    expect(rows.find((row) => row.list_title === "Meniny")).toMatchObject({ locale: "sk", item_name: "Kniha" });
+  });
+
   it("nobody can erase without being signed in", async () => {
     await expect(withUserContext(db, null, (tx) => tx.execute("select erase_my_account()" as never))).rejects.toThrow();
   });

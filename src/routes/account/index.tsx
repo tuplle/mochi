@@ -9,6 +9,7 @@ import { Toast } from "~/components/toast";
 import { getAuth, mailPendingNotices } from "~/lib/auth.server";
 import type { CommandResult } from "~/lib/commands";
 import { getDb } from "~/lib/db/server";
+import { m } from "~/lib/i18n/m";
 import { loginUrl } from "~/lib/redirect";
 import { eraseAccount } from "~/lib/services/account";
 import { currentUserId, forwardSetCookies } from "~/lib/session";
@@ -24,7 +25,7 @@ export const usePasskeys = routeLoader$(async (ev) => {
   return passkeys.map(({ id, aaguid, createdAt }) => ({
     id,
     // the kind of authenticator, where it says so
-    label: getAuthenticatorName(aaguid) ?? "Passkey",
+    label: getAuthenticatorName(aaguid) ?? m.passkey_default_label(),
     added: new Date(createdAt).toISOString().slice(0, 10),
   }));
 });
@@ -36,10 +37,10 @@ export const useRemovePasskey = routeAction$(async (data, ev): Promise<CommandRe
     const id = typeof data.id === "string" ? data.id : "";
     await getAuth(ev.env).api.deletePasskey({ body: { id }, headers: ev.request.headers });
   } catch (error) {
-    if (isAPIError(error)) return { ok: false, message: "That passkey is already gone." };
+    if (isAPIError(error)) return { ok: false, message: m.error_passkey_gone() };
     throw error;
   }
-  return { ok: true, message: "Passkey removed." };
+  return { ok: true, message: m.ok_passkey_removed() };
 });
 
 export const useDeleteAccount = routeAction$(async (_, ev) => {
@@ -65,42 +66,38 @@ export default component$(() => {
     <>
       <div class="card bg-base-100 shadow-bloom mx-auto w-full max-w-md">
         <div class="card-body gap-4">
-          <h1 class="card-title text-2xl">Account</h1>
+          <h1 class="card-title text-2xl">{m.account_title()}</h1>
           <NameForm rename={rename} value={viewer.value?.name ?? ""} />
-          <p class="text-neutral">
-            People on your lists see this name. Gifts already received keep the name you had then.
-          </p>
+          <p class="text-neutral">{m.account_name_note()}</p>
           {/* a full page load: nothing of the signed-in state may stay on screen */}
           <Form action={signOut} reloadDocument>
-            <button class="btn btn-soft btn-primary">Sign out</button>
+            <button class="btn btn-soft btn-primary">{m.account_sign_out()}</button>
           </Form>
         </div>
       </div>
       <PasskeyCard passkeys={passkeys.value} remove={removePasskey} />
       <div class="card bg-base-100 shadow-bloom mx-auto mt-4 w-full max-w-md">
         <div class="card-body gap-3">
-          <h2 class="card-title">Your data</h2>
-          <p class="text-neutral">Everything Mochi keeps about you, as a JSON file.</p>
+          <h2 class="card-title">{m.account_data_title()}</h2>
+          <p class="text-neutral">{m.account_data_text()}</p>
           <a href="/account/export/" class="btn btn-soft btn-primary w-fit" download="mochi-export.json">
-            Download my data
+            {m.account_download()}
           </a>
         </div>
       </div>
       <div class="card bg-base-100 shadow-bloom mx-auto mt-4 w-full max-w-md">
         <div class="card-body gap-3">
-          <h2 class="card-title">Delete account</h2>
-          <p class="text-neutral">
-            Your e-mail and name are removed and your lists are deleted. Gifts you share with others are handed over.
-          </p>
+          <h2 class="card-title">{m.account_delete_title()}</h2>
+          <p class="text-neutral">{m.account_delete_text()}</p>
           <div>
             <ConfirmAction
               command={deleteAccount}
               cmd="deleteAccount"
               buttonClass="btn btn-error btn-outline"
-              label="Delete my account"
-              title="Delete your account?"
-              text="Download your data first if you want to keep it. This cannot be undone."
-              confirm="Delete account"
+              label={m.account_delete_button()}
+              title={m.account_delete_ask()}
+              text={m.account_delete_warning()}
+              confirm={m.account_delete_confirm()}
               reloadDocument
             />
           </div>
@@ -112,4 +109,4 @@ export default component$(() => {
   );
 });
 
-export const head: DocumentHead = { title: "Account · Mochi" };
+export const head: DocumentHead = () => ({ title: m.account_meta() });

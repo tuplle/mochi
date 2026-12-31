@@ -143,4 +143,14 @@ describe("writing into somebody else's things", () => {
     ]);
     expect(await admin("select status from join_requests")).toEqual([{ status: "pending" }]);
   });
+
+  it("nobody changes somebody else's language or name card, and only English and Slovak exist", async () => {
+    await untouched(
+      id.anna,
+      `update users set locale = 'sk', locale_chosen = true, name_card_closed = true where id = '${id.ben}'`,
+    );
+    await expect(as(id.anna, `update users set locale = 'de' where id = '${id.anna}'`)).rejects.toMatchObject({
+      cause: { code: "23514" },
+    });
+  });
 });

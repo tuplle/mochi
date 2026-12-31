@@ -2,6 +2,7 @@ import { component$ } from "@qwik.dev/core";
 import { X } from "lucide-static";
 import { Icon } from "./icon";
 import type { CommandResult } from "~/lib/commands";
+import { m } from "~/lib/i18n/m";
 
 /** The outcome of the last command. Gone while the next one runs, so it shows (and fades) again. */
 export const Toast = component$<{ command: { isRunning: boolean; value?: CommandResult } }>(({ command }) => {
@@ -19,7 +20,7 @@ export const Toast = component$<{ command: { isRunning: boolean; value?: Command
           <button
             type="button"
             class="btn btn-ghost btn-circle"
-            aria-label="Close"
+            aria-label={m.common_close()}
             onClick$={(_, el) => (el.parentElement!.hidden = true)}
           >
             <Icon svg={X} />

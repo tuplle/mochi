@@ -1,3 +1,4 @@
+import { formatPrice } from "~/lib/i18n/format";
 import { PriorityBadge } from "./priority";
 
 /** What a wish says, the same for the owner, a guest and a visitor. A plain function, not a component. */
@@ -20,7 +21,7 @@ export function WishText({
         )}
       </div>
       <PriorityBadge priority={item.priority} />
-      {item.price && <div class="text-neutral text-sm">€{item.price}</div>}
+      {item.price && <div class="text-neutral text-sm">{formatPrice(item.price)}</div>}
       {item.description && <div class="text-neutral text-sm break-words whitespace-pre-line">{item.description}</div>}
     </div>
   );

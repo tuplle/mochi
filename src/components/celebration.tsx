@@ -1,6 +1,8 @@
 import { component$ } from "@qwik.dev/core";
 import { Mascot } from "./mascot";
+import { personName } from "~/lib/i18n/format";
 import type { CommandResult } from "~/lib/commands";
+import { m } from "~/lib/i18n/m";
 
 /**
  * Who gave the gift that was just marked as received. Without JavaScript it is
@@ -27,21 +29,21 @@ export const Celebration = component$<{ command: { isRunning: boolean; value?: C
       <div class="modal-box text-center">
         <Mascot pose="celebrating" class="mx-auto w-32" />
         <h2 id="celebration-title" class="text-xl font-bold">
-          Surprise unwrapped!
+          {m.celebration_title()}
         </h2>
         <div id="celebration-names">
           <p class="py-2 break-words">{gift.name}</p>
-          <p class="text-neutral text-sm">Gifted with love by</p>
+          <p class="text-neutral text-sm">{m.celebration_by()}</p>
           <ul class="py-1 font-medium break-words">
             {gift.contributors.map((name, i) => (
-              <li key={i}>{name}</li>
+              <li key={i}>{personName(name)}</li>
             ))}
           </ul>
         </div>
-        <p class="text-neutral pt-2 text-sm">Who paid how much stays private.</p>
+        <p class="text-neutral pt-2 text-sm">{m.celebration_private()}</p>
         <form method="dialog" class="modal-action justify-center">
           <button type="submit" class="btn btn-primary" autofocus>
-            Back to my list
+            {m.celebration_back()}
           </button>
         </form>
       </div>

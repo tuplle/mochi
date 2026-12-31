@@ -7,6 +7,7 @@ test("escapes everything HTML reads as markup", () => {
 
 test("nothing a user typed becomes markup", () => {
   const html = mailHtml({
+    lang: "en",
     title: "<img src=x onerror=alert(1)>",
     paragraphs: ['Tom & "Jerry"'],
     button: { label: "Open", url: 'https://app.test/a?x=1&y="2"' },
@@ -24,10 +25,14 @@ test("nothing a user typed becomes markup", () => {
 });
 
 test("parts that were not given are left out", () => {
-  const html = mailHtml({ title: "Hello", paragraphs: ["One", "Two"] });
+  const html = mailHtml({ lang: "en", title: "Hello", paragraphs: ["One", "Two"] });
   expect(html).toContain("One");
   expect(html).toContain("Two");
   expect(html).not.toMatch(/<(a|ul|h2)[\s>]|undefined/);
+});
+
+test("says which language it is in", () => {
+  expect(mailHtml({ lang: "sk", title: "Ahoj", paragraphs: [] })).toContain('<html lang="sk">');
 });
 
 // the whole document, so that nothing is added to or lost from a mail unnoticed
@@ -36,6 +41,7 @@ test("the document with all parts and with none", () => {
   expect(
     lines(
       mailHtml({
+        lang: "en",
         title: "Title",
         paragraphs: ["One", "Two"],
         button: { label: "Open", url: "https://app.test/" },
@@ -70,7 +76,7 @@ test("the document with all parts and with none", () => {
     </body>
     </html>"
   `);
-  expect(lines(mailHtml({ title: "Title", paragraphs: [] }))).toMatchInlineSnapshot(`
+  expect(lines(mailHtml({ lang: "en", title: "Title", paragraphs: [] }))).toMatchInlineSnapshot(`
     "<!doctype html>
     <html lang="en">
     <head>

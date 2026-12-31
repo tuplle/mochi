@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 export const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 const TEST_URLS = ["DATABASE_URL_TEST", "DATABASE_URL_TEST_AUTH", "DATABASE_URL_TEST_MIGRATOR"];
-const SIGN_IN_SUBJECT = "subject=Your Mochi sign-in link";
+// in both languages
+const SIGN_IN_SUBJECT = /subject=(?:Your Mochi sign-in link|Tvoj prihlasovací odkaz do Mochi)/;
 
 /** The environment of the tests, with `.env` loaded; refuses anything but `mochi_test`. */
 export function testEnv(): NodeJS.ProcessEnv {

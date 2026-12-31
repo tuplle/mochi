@@ -12,6 +12,7 @@ import { createMailSender } from "~/lib/mail";
 import { loginUrl } from "~/lib/redirect";
 import { currentUserId } from "~/lib/session";
 import { guestListView, listRole, ownerListView } from "~/lib/services/wishlist";
+import { m } from "~/lib/i18n/m";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -53,14 +54,9 @@ export default component$(() => {
   if (role === "none" || (!owner && !guest)) {
     return (
       <div class="mx-auto w-full max-w-md">
-        <EmptyState
-          page
-          pose="surprised"
-          title="List not found"
-          text="It may have been removed, or it is not shared with you."
-        >
+        <EmptyState page pose="surprised" title={m.list_missing_title()} text={m.list_missing_text()}>
           <Link href="/" class="btn btn-primary">
-            Back to my lists
+            {m.list_missing_back()}
           </Link>
         </EmptyState>
       </div>
@@ -80,4 +76,4 @@ export default component$(() => {
   );
 });
 
-export const head: DocumentHead = { title: "List · Mochi" };
+export const head: DocumentHead = () => ({ title: m.list_meta() });

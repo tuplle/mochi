@@ -5,7 +5,7 @@ import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createDb } from "../../src/lib/db/client";
 import { withUserContext } from "../../src/lib/db/context";
-import { updateDisplayName } from "../../src/lib/services/account";
+import { exportAccount, markNameCardClosed, saveLanguage, updateDisplayName } from "../../src/lib/services/account";
 import {
   acceptShare,
   addItem,
@@ -22,6 +22,7 @@ import { pgResult, resetTestDb, testUrls } from "../helpers/db";
 const urls = testUrls();
 const { db, pool: appPool } = createDb(urls.app);
 const admin = new Pool({ connectionString: urls.migrator });
+const authPool = new Pool({ connectionString: urls.auth });
 
 let owner: string;
 let anna: string;
@@ -53,6 +54,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await appPool.end();
+  await authPool.end();
   await admin.end();
 });
 
@@ -135,5 +137,22 @@ describe("where the new name shows up", () => {
     const received = JSON.stringify((await ownerListView(db, owner, listId))!.received);
     expect(received).not.toContain(anna);
     expect(received).not.toContain(ben);
+  });
+});
+
+describe("language and name card", () => {
+  it("are kept on the account and are part of the export", async () => {
+    expect((await exportAccount(db, authPool, ben)).profile).toMatchObject({
+      locale: null,
+      locale_chosen: false,
+      name_card_closed: false,
+    });
+    await saveLanguage(db, ben, "sk", true);
+    await markNameCardClosed(db, ben);
+    expect((await exportAccount(db, authPool, ben)).profile).toMatchObject({
+      locale: "sk",
+      locale_chosen: true,
+      name_card_closed: true,
+    });
   });
 });

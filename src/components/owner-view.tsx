@@ -13,8 +13,10 @@ import { WishFields } from "~/components/wish-fields";
 import { WishIcon } from "~/components/wish-icon";
 import { WishText } from "~/components/wish-text";
 import { formatDay } from "~/lib/format-day";
+import { personName } from "~/lib/i18n/format";
 import type { OwnerListView } from "~/lib/services/wishlist";
 import type { CommandAction } from "~/routes/lists/[id]";
+import { m } from "~/lib/i18n/m";
 
 /**
  * Owner view: wishes, sharing, received gifts. There is deliberately nothing about
@@ -29,7 +31,7 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
         <header class="flex flex-col gap-2">
           <Link href="/" class="btn btn-ghost -ml-2 w-fit px-2">
             <Icon svg={ArrowLeft} />
-            My lists
+            {m.nav_my_lists()}
           </Link>
           <div class="wrap-anywhere">
             <h1 class="text-2xl font-bold">{view.list.title}</h1>
@@ -41,7 +43,7 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                 </span>
               )}
               {view.items.length > 0 && (
-                <p class="text-neutral text-sm">{view.items.length === 1 ? "1 wish" : `${view.items.length} wishes`}</p>
+                <p class="text-neutral text-sm">{m.count_wishes({ count: view.items.length })}</p>
               )}
             </div>
             {view.list.description && <p class="text-neutral whitespace-pre-line">{view.list.description}</p>}
@@ -50,19 +52,19 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
             <EditDialog
               command={command}
               cmd="addItem"
-              label="Add a wish"
-              title="Add a wish"
+              label={m.owner_add_wish()}
+              title={m.owner_add_wish()}
               buttonClass={view.items.length === 0 ? "btn btn-soft btn-primary" : "btn btn-primary"}
-              submitLabel="Add to list"
+              submitLabel={m.owner_add_submit()}
               keepOpenOnError
               resetOnSuccess
             >
               <WishFields />
             </EditDialog>
             <a href="#share" class="btn btn-soft btn-primary">
-              Share
+              {m.owner_share()}
             </a>
-            <EditDialog command={command} cmd="editList" label="Edit list" title="Edit list">
+            <EditDialog command={command} cmd="editList" label={m.owner_edit_list()} title={m.owner_edit_list()}>
               <input
                 class="input w-full sm:col-span-2"
                 type="text"
@@ -70,8 +72,8 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                 required
                 maxLength={120}
                 pattern=".*\S.*"
-                title="Give the list a title"
-                aria-label="Title"
+                title={m.field_title_hint()}
+                aria-label={m.field_title()}
                 value={view.list.title}
                 data-saved={view.list.title}
               />
@@ -80,8 +82,8 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                 class="textarea w-full sm:col-span-2"
                 name="description"
                 maxLength={1000}
-                aria-label="Description"
-                placeholder="Description (optional)"
+                aria-label={m.field_description()}
+                placeholder={m.field_description_optional()}
                 value={view.list.description ?? ""}
                 data-saved={view.list.description ?? ""}
               />
@@ -93,14 +95,14 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
         <div class="rounded-box bg-secondary text-secondary-content flex items-center gap-3 px-4 py-2">
           <Mascot pose="shy" class="w-12" />
           <p>
-            <strong>No peeking!</strong> Who chips in stays a secret until you mark a wish as received.
+            <strong>{m.owner_no_peeking()}</strong> {m.owner_secret()}
           </p>
         </div>
 
         {view.items.length === 0 ? (
-          <EmptyState pose="sleepy" title="Your list is empty">
+          <EmptyState pose="sleepy" title={m.owner_empty_title()}>
             <button type="button" class="btn btn-primary" popovertarget="addItem">
-              Add your first wish
+              {m.owner_empty_add()}
             </button>
           </EmptyState>
         ) : (
@@ -117,9 +119,9 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                       command={command}
                       cmd="editItem"
                       fields={{ itemId: item.id }}
-                      label="Edit"
-                      ariaLabel={`Edit ${item.name}`}
-                      title="Edit wish"
+                      label={m.common_edit()}
+                      ariaLabel={m.common_edit_named({ name: item.name })}
+                      title={m.owner_edit_wish()}
                     >
                       <WishFields item={item} />
                     </EditDialog>
@@ -129,20 +131,20 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                       fields={{ itemId: item.id }}
                       buttonClass="btn btn-ghost"
                       confirmClass="btn btn-primary"
-                      label="I received it"
-                      title={`Did you receive “${item.name}”?`}
-                      text="It moves to your received gifts, with the names of anyone who chipped in. This cannot be undone."
-                      confirm="Yes, I received it"
+                      label={m.owner_received_button()}
+                      title={m.owner_received_ask({ name: item.name })}
+                      text={m.owner_received_text()}
+                      confirm={m.owner_received_confirm()}
                     />
                     <ConfirmAction
                       command={command}
                       cmd="removeItem"
                       fields={{ itemId: item.id }}
-                      label="Remove"
-                      ariaLabel={`Remove ${item.name}`}
-                      title={`Remove “${item.name}”?`}
-                      text="It disappears for everyone on the list. This cannot be undone."
-                      confirm="Remove wish"
+                      label={m.common_remove()}
+                      ariaLabel={m.common_remove_named({ name: item.name })}
+                      title={m.owner_remove_ask({ name: item.name })}
+                      text={m.owner_remove_text()}
+                      confirm={m.owner_remove_confirm()}
                     />
                   </div>
                 </div>
@@ -160,11 +162,8 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
           ]}
         >
           <div class="card-body gap-3">
-            <h2 class="card-title">Share this list</h2>
-            <p class="text-neutral">
-              Anyone with the link can look at the list. They sign in only when they want to reserve something. You will
-              not see what they reserve.
-            </p>
+            <h2 class="card-title">{m.share_title()}</h2>
+            <p class="text-neutral">{m.share_text()}</p>
             {view.links
               .filter((l) => l.status === "pending")
               .map((l) => (
@@ -176,10 +175,10 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                       command={command}
                       cmd="revokeLink"
                       fields={{ linkId: l.id }}
-                      label="Revoke"
-                      title="Revoke this link?"
-                      text="Nobody new can join with it. People who already joined keep the list."
-                      confirm="Revoke link"
+                      label={m.share_revoke()}
+                      title={m.share_revoke_ask()}
+                      text={m.share_revoke_text()}
+                      confirm={m.share_revoke_confirm()}
                     />
                   </div>
                 </div>
@@ -187,12 +186,12 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
             <Form action={command}>
               <input type="hidden" name="cmd" value="createLink" />
               <button class={hasLink ? "btn btn-ghost -ml-4" : "btn btn-soft btn-primary"}>
-                {hasLink ? "Create another link" : "Create a share link"}
+                {hasLink ? m.share_another() : m.share_create()}
               </button>
             </Form>
 
-            <div class="divider my-0">or</div>
-            <p class="text-neutral">Send an invitation that only the person with that e-mail address can accept.</p>
+            <div class="divider my-0">{m.common_or()}</div>
+            <p class="text-neutral">{m.share_invite_text()}</p>
             <Form action={command} spaReset>
               <input type="hidden" name="cmd" value="invite" />
               {/* the hidden field stays outside: as the first child it would take the rounded end of the `join` */}
@@ -204,9 +203,9 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                   required
                   maxLength={254}
                   placeholder="anna@example.com"
-                  aria-label="E-mail address to invite"
+                  aria-label={m.share_email_label()}
                 />
-                <button class="btn btn-soft btn-primary join-item">Invite</button>
+                <button class="btn btn-soft btn-primary join-item">{m.share_invite()}</button>
               </div>
             </Form>
             {view.invitations.length > 0 && (
@@ -215,17 +214,17 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                   <li key={i.id} class="flex items-center justify-between gap-2 py-1">
                     <div class="min-w-0">
                       <div class="break-all">{i.email}</div>
-                      <div class="text-neutral text-sm">Not accepted yet</div>
+                      <div class="text-neutral text-sm">{m.share_pending()}</div>
                     </div>
                     <ConfirmAction
                       command={command}
                       cmd="revokeLink"
                       fields={{ linkId: i.id }}
-                      label="Withdraw"
-                      ariaLabel={`Withdraw the invitation for ${i.email}`}
-                      title="Withdraw this invitation?"
-                      text="The link in the e-mail stops working."
-                      confirm="Withdraw invitation"
+                      label={m.share_withdraw()}
+                      ariaLabel={m.share_withdraw_named({ email: i.email })}
+                      title={m.share_withdraw_ask()}
+                      text={m.share_withdraw_text()}
+                      confirm={m.share_withdraw_confirm()}
                     />
                   </li>
                 ))}
@@ -237,20 +236,20 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
         {view.people.length > 0 && (
           <section class="card bg-base-100 shadow-bloom">
             <div class="card-body gap-3">
-              <h2 class="card-title">People on this list</h2>
+              <h2 class="card-title">{m.owner_people()}</h2>
               <ul class="divide-base-300 divide-y">
                 {view.people.map((person) => (
                   <li key={person.userId} class="flex items-center justify-between gap-2 py-1">
-                    <div class="min-w-0 wrap-anywhere">{person.name}</div>
+                    <div class="min-w-0 wrap-anywhere">{personName(person.name)}</div>
                     <ConfirmAction
                       command={command}
                       cmd="removeMember"
                       fields={{ userId: person.userId }}
-                      label="Remove"
-                      ariaLabel={`Remove ${person.name}`}
-                      title={`Remove ${person.name}?`}
-                      text="They cannot join this list again. Revoke the link too if strangers have it."
-                      confirm={`Remove ${person.name}`}
+                      label={m.common_remove()}
+                      ariaLabel={m.common_remove_named({ name: personName(person.name) })}
+                      title={m.owner_person_ask({ name: personName(person.name) })}
+                      text={m.owner_person_text()}
+                      confirm={m.common_remove_named({ name: personName(person.name) })}
                     />
                   </li>
                 ))}
@@ -261,7 +260,9 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
 
         {view.received.length > 0 && (
           <details class="collapse-arrow bg-base-100 shadow-bloom collapse">
-            <summary class="collapse-title font-bold">Received gifts ({view.received.length})</summary>
+            <summary class="collapse-title font-bold">
+              {m.owner_received_title({ count: view.received.length })}
+            </summary>
             <div class="collapse-content">
               <ul class="list">
                 {view.received.map((r) => (
@@ -270,7 +271,11 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
                     <div class="min-w-0 wrap-anywhere">
                       <div class="font-bold">{r.name}</div>
                       {r.clearedAt && <div class="text-neutral text-sm">{formatDay(r.clearedAt.slice(0, 10))}</div>}
-                      {r.contributors.length > 0 && <div class="text-neutral">From {r.contributors.join(", ")}</div>}
+                      {r.contributors.length > 0 && (
+                        <div class="text-neutral">
+                          {m.owner_received_from({ names: r.contributors.map((name) => personName(name)).join(", ") })}
+                        </div>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -284,10 +289,10 @@ export const OwnerView = component$<{ view: OwnerListView; command: CommandActio
             command={command}
             cmd="deleteList"
             buttonClass="btn btn-ghost text-error -ml-4"
-            label="Delete this list"
-            title={`Delete “${view.list.title}”?`}
-            text="Every wish and received gift on it is deleted for everyone, and the share links stop working. This cannot be undone."
-            confirm="Delete list"
+            label={m.owner_delete()}
+            title={m.owner_delete_ask({ name: view.list.title })}
+            text={m.owner_delete_text()}
+            confirm={m.owner_delete_confirm()}
           />
         </div>
       </>

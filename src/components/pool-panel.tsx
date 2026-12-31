@@ -1,21 +1,21 @@
 import { component$ } from "@qwik.dev/core";
 import { Form } from "@qwik.dev/router";
 import { ConfirmAction } from "~/components/confirm-action";
+import { formatPercent, formatPrice, personName } from "~/lib/i18n/format";
 import type { GuestItem, PoolMember } from "~/lib/services/wishlist";
 import type { CommandAction } from "~/routes/lists/[id]";
+import { m } from "~/lib/i18n/m";
 
 /** "33.33% · €166.31"; the amount only when the wish has a price. */
-export const splitLabel = (m: PoolMember) => {
-  if (m.share === null) return "share not set";
-  return m.amount === null ? `${m.share}%` : `${m.share}% · €${m.amount}`;
+export const splitLabel = ({ share, amount }: PoolMember) => {
+  if (share === null) return m.pool_share_unset();
+  return amount === null ? formatPercent(share) : `${formatPercent(share)} · ${formatPrice(amount)}`;
 };
 
 /** What leaving the gift does, asked before it happens. */
 const leaveText = (role: "organizer" | "member", members: number) => {
-  if (members === 1) return "You are the only one in it, so the wish becomes free again.";
-  return role === "organizer"
-    ? "Hand over organizing to someone else first, then you can leave."
-    : "Your share is given up. The others stay.";
+  if (members === 1) return m.pool_leave_alone();
+  return role === "organizer" ? m.pool_leave_organizer() : m.pool_leave_member();
 };
 
 /** A gift the viewer is part of: who is in, what each gives, and what an organizer decides. */
@@ -25,36 +25,34 @@ export const PoolPanel = component$<{ item: GuestItem; command: CommandAction }>
   return (
     <div class="rounded-box bg-base-200 flex flex-col gap-3 p-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <span class="font-bold">
-          {r.role === "organizer" ? "You are organizing this gift" : "You are part of this gift"}
-        </span>
+        <span class="font-bold">{r.role === "organizer" ? m.pool_organizing() : m.pool_member()}</span>
         <ConfirmAction
           command={command}
           cmd="leavePool"
           fields={{ poolId: r.poolId }}
-          label="Leave"
-          title={`Leave the gift for “${item.name}”?`}
+          label={m.pool_leave()}
+          title={m.pool_leave_ask({ name: item.name })}
           text={leaveText(r.role, r.members.length)}
-          confirm={r.role === "organizer" && r.members.length > 1 ? undefined : "Leave gift"}
+          confirm={r.role === "organizer" && r.members.length > 1 ? undefined : m.pool_leave_confirm()}
         />
       </div>
 
       <ul class="flex flex-col gap-2">
-        {r.members.map((m) => (
-          <li key={m.userId} class="flex items-center gap-3">
+        {r.members.map((member) => (
+          <li key={member.userId} class="flex items-center gap-3">
             <span
               aria-hidden="true"
               class="bg-info text-info-content grid size-9 shrink-0 place-items-center rounded-full font-bold"
             >
-              {Array.from(m.name)[0]?.toUpperCase()}
+              {Array.from(personName(member.name))[0]?.toUpperCase()}
             </span>
             {/* the share is under the name: beside it, it dropped to its own line on a phone */}
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-x-2">
-                <span class="min-w-0 wrap-anywhere">{m.name}</span>
-                {m.isOrganizer && <span class="badge badge-soft badge-primary">organizer</span>}
+                <span class="min-w-0 wrap-anywhere">{personName(member.name)}</span>
+                {member.isOrganizer && <span class="badge badge-soft badge-primary">{m.pool_organizer()}</span>}
               </div>
-              <div class="text-neutral text-sm">{splitLabel(m)}</div>
+              <div class="text-neutral text-sm">{splitLabel(member)}</div>
             </div>
           </li>
         ))}
@@ -62,21 +60,21 @@ export const PoolPanel = component$<{ item: GuestItem; command: CommandAction }>
 
       {r.role === "organizer" && (
         <div class="border-base-300 flex flex-col gap-2 border-t pt-3">
-          <span>Shares are split equally.</span>
+          <span>{m.pool_equal()}</span>
           <div class="flex flex-wrap items-center gap-2">
-            <span>Joining: {r.joinMode === "open" ? "open to everyone on the list" : "needs your approval"}</span>
+            <span>{r.joinMode === "open" ? m.pool_joining_open() : m.pool_joining_approval()}</span>
             <Form action={command}>
               <input type="hidden" name="cmd" value="joinMode" />
               <input type="hidden" name="poolId" value={r.poolId} />
               <input type="hidden" name="mode" value={r.joinMode === "open" ? "approval_required" : "open"} />
               <button class="btn btn-soft btn-primary">
-                {r.joinMode === "open" ? "Require approval" : "Open it up"}
+                {r.joinMode === "open" ? m.pool_require() : m.pool_open()}
               </button>
             </Form>
           </div>
           {r.requests.map((req) => (
             <div key={req.id} class="flex flex-wrap items-center justify-between gap-2">
-              <span class="min-w-0 wrap-anywhere">{req.name} wants to join</span>
+              <span class="min-w-0 wrap-anywhere">{m.pool_wants({ name: personName(req.name) })}</span>
               <span class="flex gap-2">
                 {(["approve", "decline"] as const).map((decision) => (
                   <Form key={decision} action={command}>
@@ -84,7 +82,7 @@ export const PoolPanel = component$<{ item: GuestItem; command: CommandAction }>
                     <input type="hidden" name="requestId" value={req.id} />
                     <input type="hidden" name="decision" value={decision} />
                     <button class={decision === "approve" ? "btn btn-soft btn-primary" : "btn btn-ghost"}>
-                      {decision === "approve" ? "Approve" : "Decline"}
+                      {decision === "approve" ? m.pool_approve() : m.pool_decline()}
                     </button>
                   </Form>
                 ))}
@@ -99,18 +97,18 @@ export const PoolPanel = component$<{ item: GuestItem; command: CommandAction }>
               <div class="flex flex-wrap gap-2">
                 {/* wide enough for the label and a name; else the button wraps under it */}
                 <label class="select min-w-[min(18rem,100%)] flex-1">
-                  <span class="label">New organizer</span>
-                  <select name="userId" aria-label="New organizer">
+                  <span class="label">{m.pool_new_organizer()}</span>
+                  <select name="userId" aria-label={m.pool_new_organizer()}>
                     {r.members
-                      .filter((m) => !m.isOrganizer)
-                      .map((m) => (
-                        <option key={m.userId} value={m.userId}>
-                          {m.name}
+                      .filter((member) => !member.isOrganizer)
+                      .map((member) => (
+                        <option key={member.userId} value={member.userId}>
+                          {personName(member.name)}
                         </option>
                       ))}
                   </select>
                 </label>
-                <button class="btn btn-soft btn-primary">Hand over organizing</button>
+                <button class="btn btn-soft btn-primary">{m.pool_hand_over()}</button>
               </div>
             </Form>
           )}

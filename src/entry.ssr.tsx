@@ -7,6 +7,7 @@
  * On the client, containers resume and do not call render.
  */
 import { createRenderer } from "@qwik.dev/router";
+import { toLocale } from "./lib/i18n/locale";
 import Root from "./root";
 
 export default createRenderer((opts) => {
@@ -16,7 +17,8 @@ export default createRenderer((opts) => {
       ...opts,
       // Use container attributes to set attributes on the html tag.
       containerAttributes: {
-        lang: "en-us",
+        // the router passes `ev.locale()`, see routes/plugin.ts
+        lang: toLocale(opts.serverData?.locale),
         ...opts.containerAttributes,
       },
       serverData: {

@@ -11,10 +11,12 @@ import { Toast } from "~/components/toast";
 import { displayNameFromEmail } from "~/lib/auth";
 import { runCommand } from "~/lib/commands";
 import { getDb } from "~/lib/db/server";
-import { closeNameCard, currentSession, currentUserId, nameCardClosed } from "~/lib/session";
+import { markNameCardClosed } from "~/lib/services/account";
+import { currentSession, currentUserId } from "~/lib/session";
 import { listMyLists } from "~/lib/services/wishlist";
 import { socialMeta } from "~/lib/social";
 import { useOpenLink, useRename } from "./layout";
+import { m } from "~/lib/i18n/m";
 
 export const useMyLists = routeLoader$(async (ev) => {
   const userId = currentUserId(ev);
@@ -36,21 +38,21 @@ export const useNameCard = routeLoader$((ev) => {
   if (!user) return null;
   // compared here: the e-mail address never reaches the page
   if (user.name !== displayNameFromEmail(user.email)) return null;
-  return nameCardClosed(ev, user.id) ? null : user.name;
+  return user.nameCardClosed ? null : user.name;
 });
 
-export const useCloseNameCard = routeAction$((_, ev) => {
-  const userId = currentUserId(ev);
-  if (userId) closeNameCard(ev, userId);
+export const useCloseNameCard = routeAction$(async (_, ev) => {
+  const user = currentSession(ev)?.user;
+  if (!user) return;
+  await markNameCardClosed(getDb(ev.env), user.id);
+  // the loaders run again in this request: without this they would still show the card
+  user.nameCardClosed = true;
 });
 
-const STEPS = [
-  { title: "Make a list", text: "Add your wishes with a link, a price and a note." },
-  { title: "Share it", text: "Send a link. Anyone can look without signing in." },
-  {
-    title: "Keep the surprise",
-    text: "Others reserve a gift or split it. You learn who gave it only once you have it.",
-  },
+const steps = () => [
+  { title: m.step_make_title(), text: m.step_make_text() },
+  { title: m.step_share_title(), text: m.step_share_text() },
+  { title: m.step_surprise_title(), text: m.step_surprise_text() },
 ];
 
 export default component$(() => {
@@ -67,13 +69,10 @@ export default component$(() => {
         <div class="card bg-base-100 shadow-bloom">
           <div class="card-body items-center py-10 text-center">
             <Mascot pose="happy" class="w-40" />
-            <h1 class="text-4xl font-extrabold">Wishlists without spoilers</h1>
-            <p class="max-w-md py-4">
-              Write down what you wish for and share the list with family and friends. They reserve gifts and split the
-              cost, and you never see what has been taken.
-            </p>
+            <h1 class="text-4xl font-extrabold">{m.landing_title()}</h1>
+            <p class="max-w-md py-4">{m.landing_intro()}</p>
             <Link href="/login/" class="btn btn-primary">
-              Get started
+              {m.landing_start()}
             </Link>
             <div class="w-full max-w-md pt-6">
               <OpenLink open={openLink} />
@@ -84,9 +83,9 @@ export default component$(() => {
         <SurprisePreview />
 
         <section class="flex flex-col gap-3">
-          <h2 class="text-lg font-bold">How it works</h2>
+          <h2 class="text-lg font-bold">{m.landing_how()}</h2>
           <ol class="grid gap-4 sm:grid-cols-3">
-            {STEPS.map((step, i) => (
+            {steps().map((step, i) => (
               <li key={step.title} class="card bg-base-100 shadow-bloom">
                 <div class="card-body gap-2">
                   {/* the list already numbers the steps for a screen reader */}
@@ -103,12 +102,12 @@ export default component$(() => {
 
         <section class="card bg-base-100 shadow-bloom">
           <div class="card-body gap-3">
-            <h2 class="card-title">Good to know</h2>
+            <h2 class="card-title">{m.landing_good()}</h2>
             <ul class="list-disc pl-5">
-              <li>Free to use</li>
-              <li>No password needed: we e-mail you a sign-in link</li>
-              <li>Mochi never handles money, it only keeps track of who chips in</li>
-              <li>No public profiles or search: people reach your list only through your link or invitation</li>
+              <li>{m.good_free()}</li>
+              <li>{m.good_password()}</li>
+              <li>{m.good_money()}</li>
+              <li>{m.good_profiles()}</li>
             </ul>
           </div>
         </section>
@@ -121,8 +120,8 @@ export default component$(() => {
 
   const titleField = (
     <label class="input w-full sm:col-span-2">
-      <span class="label">Title</span>
-      <input type="text" name="title" required maxLength={120} placeholder="Birthday 2027" />
+      <span class="label">{m.field_title()}</span>
+      <input type="text" name="title" required maxLength={120} placeholder={m.field_title_example()} />
     </label>
   );
 
@@ -131,11 +130,11 @@ export default component$(() => {
       {nameCard.value !== null && (
         <div class={["card bg-base-100 shadow-bloom w-full max-w-xl", owned.length === 0 && "mx-auto"]}>
           <div class="card-body gap-3">
-            <h2 class="card-title">How should we call you?</h2>
-            <p class="text-neutral">People on your lists see this name.</p>
+            <h2 class="card-title">{m.home_name_title()}</h2>
+            <p class="text-neutral">{m.home_name_text()}</p>
             <NameForm rename={rename} value={nameCard.value} />
             <Form action={closeCard}>
-              <button class="btn btn-ghost -ml-4">Not now</button>
+              <button class="btn btn-ghost -ml-4">{m.home_name_later()}</button>
             </Form>
           </div>
         </div>
@@ -145,14 +144,12 @@ export default component$(() => {
         <div class="card bg-base-100 shadow-bloom mx-auto w-full max-w-xl">
           <div class="card-body gap-3">
             <Mascot pose="happy" class="mx-auto w-32" />
-            <h1 class="card-title text-2xl">Create your first list</h1>
-            <p class="text-neutral">
-              Give it a name, add what you wish for, then share the link with the people who should see it.
-            </p>
+            <h1 class="card-title text-2xl">{m.home_first_title()}</h1>
+            <p class="text-neutral">{m.home_first_text()}</p>
             <Form action={create} class="flex flex-col gap-3">
               {titleField}
               <EventDateField />
-              <button class="btn btn-primary">Create list</button>
+              <button class="btn btn-primary">{m.home_create()}</button>
               {create.value && !create.value.ok && (
                 <div role="alert" class="alert alert-error">
                   <span>{create.value.message}</span>
@@ -161,7 +158,7 @@ export default component$(() => {
             </Form>
             {shared > 0 && (
               <Link href="/shared/" class="btn btn-soft btn-primary">
-                {`Lists shared with you (${shared})`}
+                {m.home_shared_link({ count: shared })}
               </Link>
             )}
           </div>
@@ -169,14 +166,14 @@ export default component$(() => {
       ) : (
         <>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <h1 class="text-2xl font-bold">My lists</h1>
+            <h1 class="text-2xl font-bold">{m.nav_my_lists()}</h1>
             <EditDialog
               command={create}
               cmd="createList"
-              label="New list"
-              title="New list"
+              label={m.home_new_list()}
+              title={m.home_new_list()}
               buttonClass="btn btn-primary"
-              submitLabel="Create list"
+              submitLabel={m.home_create()}
               keepOpenOnError
             >
               {titleField}
@@ -201,9 +198,5 @@ export default component$(() => {
 
 export const head: DocumentHead = ({ url }) => ({
   title: "Mochi",
-  meta: socialMeta(
-    url.origin,
-    "Mochi: wishlists without spoilers",
-    "Share a wishlist with your family. They reserve gifts and split the cost, and you never see what is taken.",
-  ),
+  meta: socialMeta(url.origin, m.meta_home_title(), m.meta_home_description()),
 });

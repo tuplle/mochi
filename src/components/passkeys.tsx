@@ -6,6 +6,7 @@ import { component$, useSignal } from "@qwik.dev/core";
 import type { ActionStore } from "@qwik.dev/router";
 import { ConfirmAction } from "./confirm-action";
 import { formatDay } from "~/lib/format-day";
+import { m } from "~/lib/i18n/m";
 
 const client = async () => {
   const [{ createAuthClient }, { passkeyClient }] = await Promise.all([
@@ -15,13 +16,9 @@ const client = async () => {
   return createAuthClient({ plugins: [passkeyClient()] });
 };
 
-const UNSUPPORTED = "This browser does not support passkeys.";
-const TOO_MANY = "Too many tries. Wait a minute.";
-
 const addError = (code: unknown, status: number | undefined) => {
-  if (code === "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED")
-    return "This device already has a passkey for your account.";
-  return status === 429 ? TOO_MANY : "The passkey was not added.";
+  if (code === "ERROR_AUTHENTICATOR_PREVIOUSLY_REGISTERED") return m.passkey_duplicate();
+  return status === 429 ? m.passkey_too_many() : m.passkey_not_added();
 };
 
 export const PasskeySignIn = component$<{ redirectTo: string }>(({ redirectTo }) => {
@@ -35,7 +32,7 @@ export const PasskeySignIn = component$<{ redirectTo: string }>(({ redirectTo })
         disabled={busy.value}
         onClick$={async () => {
           if (!window.PublicKeyCredential) {
-            message.value = UNSUPPORTED;
+            message.value = m.passkey_unsupported();
             return;
           }
           message.value = "";
@@ -47,13 +44,10 @@ export const PasskeySignIn = component$<{ redirectTo: string }>(({ redirectTo })
           // a full page load: the whole page depends on who is signed in
           if (!result?.error) return location.assign(redirectTo);
           busy.value = false;
-          message.value =
-            result.error.status === 429
-              ? TOO_MANY
-              : "The passkey did not work or was cancelled. You can always sign in with an e-mail link.";
+          message.value = result.error.status === 429 ? m.passkey_too_many() : m.passkey_failed();
         }}
       >
-        Sign in with a passkey
+        {m.passkey_sign_in()}
       </button>
       {message.value && (
         <div role="alert" class="alert alert-error">
@@ -79,8 +73,8 @@ export const PasskeyCard = component$<{ passkeys: PasskeyRow[]; remove: ActionSt
     return (
       <div class="card bg-base-100 shadow-bloom mx-auto mt-4 w-full max-w-md">
         <div class="card-body gap-3">
-          <h2 class="card-title">Passkeys</h2>
-          <p class="text-neutral">Sign in with your fingerprint, face or device PIN instead of an e-mail link.</p>
+          <h2 class="card-title">{m.passkey_title()}</h2>
+          <p class="text-neutral">{m.passkey_intro()}</p>
           {passkeys.length > 0 && (
             <ul class="divide-base-300 divide-y">
               {passkeys.map((passkey) => (
@@ -88,18 +82,18 @@ export const PasskeyCard = component$<{ passkeys: PasskeyRow[]; remove: ActionSt
                   <div>
                     <p class="font-medium">{passkey.label}</p>
                     <p class="text-neutral text-sm">
-                      Added <time dateTime={passkey.added}>{formatDay(passkey.added)}</time>
+                      {m.passkey_added()} <time dateTime={passkey.added}>{formatDay(passkey.added)}</time>
                     </p>
                   </div>
                   <ConfirmAction
                     command={remove}
                     cmd="removePasskey"
                     fields={{ id: passkey.id }}
-                    label="Remove"
-                    ariaLabel={`Remove ${passkey.label}, added ${formatDay(passkey.added)}`}
-                    title="Remove this passkey?"
-                    text="It will no longer sign you in. Delete it on your device too."
-                    confirm="Remove"
+                    label={m.common_remove()}
+                    ariaLabel={m.passkey_remove_named({ name: passkey.label, date: formatDay(passkey.added) })}
+                    title={m.passkey_remove_ask()}
+                    text={m.passkey_remove_text()}
+                    confirm={m.common_remove()}
                   />
                 </li>
               ))}
@@ -111,7 +105,7 @@ export const PasskeyCard = component$<{ passkeys: PasskeyRow[]; remove: ActionSt
             disabled={busy.value}
             onClick$={async () => {
               if (!window.PublicKeyCredential) {
-                message.value = UNSUPPORTED;
+                message.value = m.passkey_unsupported();
                 return;
               }
               message.value = "";
@@ -131,7 +125,7 @@ export const PasskeyCard = component$<{ passkeys: PasskeyRow[]; remove: ActionSt
               message.value = addError(code, status);
             }}
           >
-            Add a passkey
+            {m.passkey_add()}
           </button>
           {message.value && (
             <div role="alert" class="alert alert-error">
@@ -140,7 +134,7 @@ export const PasskeyCard = component$<{ passkeys: PasskeyRow[]; remove: ActionSt
           )}
           {stale.value && (
             <div role="alert" class="alert alert-warning">
-              <span>To add a passkey you need to have signed in within the last day.</span>
+              <span>{m.passkey_stale()}</span>
               <button
                 type="button"
                 class="btn btn-soft btn-primary"
@@ -149,7 +143,7 @@ export const PasskeyCard = component$<{ passkeys: PasskeyRow[]; remove: ActionSt
                   location.assign("/login/?redirectTo=%2Faccount%2F");
                 }}
               >
-                Sign in again
+                {m.passkey_sign_in_again()}
               </button>
             </div>
           )}

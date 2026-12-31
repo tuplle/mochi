@@ -2,6 +2,8 @@ import { sync$ } from "@qwik.dev/core";
 import { PriorityField } from "./priority";
 import { WishIcon } from "./wish-icon";
 import { cleanIcon, WISH_ICON_KEYS, WISH_ICONS } from "~/lib/wish-icons";
+import { priceForInput } from "~/lib/i18n/format";
+import { m } from "~/lib/i18n/m";
 
 /** The inputs of a wish, the same for adding and editing. A plain function, not a component. */
 export function WishFields({
@@ -22,67 +24,67 @@ export function WishFields({
   return (
     <>
       <label class="input w-full sm:col-span-2">
-        <span class="label">Name</span>
+        <span class="label">{m.field_wish_name()}</span>
         <input
           type="text"
           name="name"
           required
           maxLength={160}
           pattern=".*\S.*"
-          title="Give the wish a name"
-          placeholder="Trail running shoes"
+          title={m.field_wish_name_title()}
+          placeholder={m.preview_wish()}
           {...saved(item?.name)}
         />
       </label>
       <label class="input w-full">
-        <span class="label">Link</span>
+        <span class="label">{m.field_link()}</span>
         <input
           type="url"
           name="url"
           placeholder="https://"
           // checked before sending: a refusal from the server would close the dialog with everything typed
           pattern="[Hh][Tt][Tt][Pp][Ss]?://.*"
-          title="A full address, starting with https://"
+          title={m.field_link_title()}
           {...saved(item?.url)}
         />
       </label>
       <label class="input w-full">
-        <span class="label">Price</span>
+        <span class="label">{m.field_price()}</span>
         <input
           type="text"
           name="price"
           inputMode="decimal"
-          placeholder="89.90"
+          placeholder={m.field_price_example()}
           pattern="\s*\d{1,8}([.,]\d{1,2})?\s*"
-          title="A number, for example 89.90"
-          {...saved(item?.price)}
+          title={m.field_price_title()}
+          {...saved(priceForInput(item?.price))}
         />
       </label>
       <textarea
         class="textarea w-full sm:col-span-2"
         name="description"
         maxLength={1000}
-        aria-label="Note"
-        placeholder="Note: size, colour, alternatives"
+        aria-label={m.field_note()}
+        placeholder={m.field_note_example()}
         {...saved(item?.description)}
       />
       <PriorityField saved={item ? item.priority : undefined} />
       {/* closed it shows the chosen icon only: CSS follows `checked`, also after a reset */}
       <fieldset class="group min-w-0 sm:col-span-2">
-        <legend class="text-neutral pb-1 text-sm">Icon</legend>
+        <legend class="text-neutral pb-1 text-sm">{m.icon_legend()}</legend>
         <div class="flex flex-wrap gap-1">
           {WISH_ICON_KEYS.map((key) => (
             <label
               key={key}
               class="cursor-pointer group-not-has-[.icon-more:checked]:not-has-checked:hidden"
-              title={WISH_ICONS[key].label}
+              title={WISH_ICONS[key].label()}
             >
               <input
                 type="radio"
                 name="icon"
                 value={key}
                 class="peer sr-only"
-                aria-label={WISH_ICONS[key].label}
+                aria-label={WISH_ICONS[key].label()}
                 // see PriorityField
                 checked={item ? key === icon : undefined}
                 // on the saved one only: checking it again unchecks the others
@@ -109,10 +111,12 @@ export function WishFields({
               })}
             />
             <span class="group-has-[.icon-more:checked]:hidden">
-              Change<span class="sr-only"> icon</span>
+              {m.icon_change()}
+              <span class="sr-only">{m.icon_change_rest()}</span>
             </span>
             <span class="hidden group-has-[.icon-more:checked]:inline">
-              Done<span class="sr-only"> choosing an icon</span>
+              {m.icon_done()}
+              <span class="sr-only">{m.icon_done_rest()}</span>
             </span>
           </label>
         </div>

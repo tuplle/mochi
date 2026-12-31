@@ -54,23 +54,32 @@ export const activityVisibilityEnum = pgEnum("activity_visibility", ["owner_safe
 // `mochi_auth` role may touch the auth tables; `mochi_app` reads `users`
 // through RLS and the `user_public_profiles` view.
 
-export const users = pgTable("users", {
-  id: uuid("id").defaultRandom().primaryKey(),
-  email: text("email").notNull().unique(),
-  emailVerified: boolean("email_verified").notNull().default(false),
-  displayName: text("display_name").notNull(),
-  image: text("image"),
-  // when invitations were e-mailed in the last 24 hours, written by `invite_by_email()` only
-  invitesAt: timestamp("invites_at", { withTimezone: true })
-    .array()
-    .notNull()
-    .default(sql`'{}'`),
-  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp("updated_at", { withTimezone: true })
-    .notNull()
-    .defaultNow()
-    .$onUpdate(() => new Date()),
-});
+export const users = pgTable(
+  "users",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    email: text("email").notNull().unique(),
+    emailVerified: boolean("email_verified").notNull().default(false),
+    displayName: text("display_name").notNull(),
+    image: text("image"),
+    // the language last used, for e-mails; `localeChosen`: the person picked it, so it wins over the browser
+    locale: text("locale"),
+    localeChosen: boolean("locale_chosen").notNull().default(false),
+    // the "How should we call you?" card was answered or closed
+    nameCardClosed: boolean("name_card_closed").notNull().default(false),
+    // when invitations were e-mailed in the last 24 hours, written by `invite_by_email()` only
+    invitesAt: timestamp("invites_at", { withTimezone: true })
+      .array()
+      .notNull()
+      .default(sql`'{}'`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow()
+      .$onUpdate(() => new Date()),
+  },
+  (table) => [check("users_locale_check", sql`${table.locale} IN ('en', 'sk')`)],
+);
 
 export const sessions = pgTable(
   "sessions",

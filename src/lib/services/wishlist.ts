@@ -12,6 +12,7 @@ import { sql, type SQL } from "drizzle-orm";
 import { mailHtml } from "../mail-html";
 import type { Db } from "../db/client";
 import { withUserContext } from "../db/context";
+import { currentLocale, m } from "../i18n/m";
 import type { MailSender } from "../mail";
 import { poolAmounts } from "../pool-amounts";
 import { cleanIcon } from "../wish-icons";
@@ -32,16 +33,38 @@ const pgError = (e: unknown): { code?: string; message: string } => {
   return { code: cause?.code, message: cause?.message ?? (e as Error)?.message ?? String(e) };
 };
 
+/**
+ * What the database functions raise, in the words of the request's language.
+ * `db-messages.spec.ts` reads the migrations and fails when one is missing here.
+ */
+export const DB_MESSAGES = new Map<string, () => string>([
+  ["you are no longer on this list", () => m.db_not_on_list()],
+  ["this item is no longer available", () => m.db_item_unavailable()],
+  ["this gift is already finished", () => m.db_gift_finished()],
+  ["that person is no longer part of this gift", () => m.db_person_left_gift()],
+  ["invalid share token", () => m.error_link_invalid()],
+  ["owner of the list", () => m.error_own_list()],
+  ["You are not allowed to do that.", () => m.error_not_allowed()],
+  ["That is your own address.", () => m.db_own_address()],
+  ["You can send 20 invitations in 24 hours. Try again later.", () => m.db_invitation_limit()],
+  ["pool not found", () => m.db_gift_missing()],
+  ["transfer the organizer role first", () => m.db_transfer_first()],
+  ["list not found", () => m.db_list_missing()],
+  ["transfer the organizer role of shared gifts first", () => m.db_transfer_shared_first()],
+  ["member not found", () => m.db_member_missing()],
+  ["item not found", () => m.db_item_missing()],
+]);
+
 /** Maps database rule violations to messages that are safe to show. Anything unexpected is rethrown. */
-function translate(e: unknown): never {
+export function translate(e: unknown): never {
   const { code, message } = pgError(e);
-  if (code === "23505" && /uq_one_active_reservation/.test(message))
-    throw new UserError("Someone has just reserved this item.");
-  if (code === "23505") throw new UserError("That already exists.");
+  if (code === "23505" && /uq_one_active_reservation/.test(message)) throw new UserError(m.error_just_reserved());
+  if (code === "23505") throw new UserError(m.error_exists());
   // the item or pool was removed while this request was on its way
-  if (code === "23503") throw new UserError("That is no longer there.");
-  if (code === "42501" || /row-level security/.test(message)) throw new UserError("You are not allowed to do that.");
-  if (code === "P0001" || code === "P0002") throw new UserError(message);
+  if (code === "23503") throw new UserError(m.error_gone());
+  if (code === "42501" || /row-level security/.test(message)) throw new UserError(m.error_not_allowed());
+  // a message without a text here is not shown: it was not written for a person
+  if (code === "P0001" || code === "P0002") throw new UserError((DB_MESSAGES.get(message) ?? m.error_generic)());
   throw e;
 }
 
@@ -84,8 +107,7 @@ export function cleanDay(value: unknown): string | null {
   if (!text) return null;
   const day = /^(19|20|21)\d\d-\d\d-\d\d$/.test(text) ? new Date(`${text}T00:00:00Z`) : null;
   // the round trip refuses days that do not exist, such as 30 February
-  if (!day || Number.isNaN(day.getTime()) || !day.toISOString().startsWith(text))
-    throw new UserError("Write the date as a day in the calendar, for example 2027-06-12.");
+  if (!day || Number.isNaN(day.getTime()) || !day.toISOString().startsWith(text)) throw new UserError(m.error_date());
   return text;
 }
 
@@ -169,7 +191,7 @@ interface ListInput {
 
 function listFields(input: ListInput) {
   const title = cleanText(input.title, 120);
-  if (!title) throw new UserError("Give the list a title.");
+  if (!title) throw new UserError(m.error_list_title());
   return { title, description: cleanText(input.description, 1000), eventDate: cleanDay(input.eventDate) };
 }
 
@@ -331,7 +353,7 @@ export async function deleteList(db: Db, userId: string, listId: string): Promis
   const removed = await withUserContext(db, userId, async (tx) =>
     rows(await tx.execute(sql`delete from lists where id = ${listId} returning id`)),
   ).catch(translate);
-  if (removed.length === 0) throw new UserError("That is no longer there.");
+  if (removed.length === 0) throw new UserError(m.error_gone());
 }
 
 export async function updateList(db: Db, userId: string, listId: string, input: ListInput): Promise<void> {
@@ -342,7 +364,7 @@ export async function updateList(db: Db, userId: string, listId: string, input: 
                            where id = ${listId} returning id`),
     ),
   ).catch(translate);
-  if (changed.length === 0) throw new UserError("That is no longer there.");
+  if (changed.length === 0) throw new UserError(m.error_gone());
 }
 
 /** 1 "really want it", 2 "dream wish"; anything else is "nice to have", stored as `null`. */
@@ -353,9 +375,9 @@ const cleanPriority = (value: unknown): 1 | 2 | null => {
 
 function itemFields(input: Record<string, unknown>) {
   const name = cleanText(input.name, 160);
-  if (!name) throw new UserError("Give the item a name.");
+  if (!name) throw new UserError(m.error_item_name());
   const price = cleanPrice(input.price);
-  if (!price && cleanText(input.price, 20)) throw new UserError("Write the price as a number, for example 89.90.");
+  if (!price && cleanText(input.price, 20)) throw new UserError(m.error_price());
   return {
     name,
     price,
@@ -387,7 +409,7 @@ export async function updateItem(
 ): Promise<void> {
   const { name, description, url, price, icon, priority } = itemFields(input);
   // dropping it silently, as on adding, would wipe the saved link
-  if (!url && cleanText(input.url, 1)) throw new UserError("Write the link as a full address, starting with https://.");
+  if (!url && cleanText(input.url, 1)) throw new UserError(m.error_link_address());
   const changed = await withUserContext(db, userId, async (tx) =>
     rows(
       await tx.execute(sql`
@@ -397,7 +419,7 @@ export async function updateItem(
     ),
   ).catch(translate);
   // RLS hides what may not be edited (a received gift), so nothing happens without an error
-  if (changed.length === 0) throw new UserError("That is no longer there.");
+  if (changed.length === 0) throw new UserError(m.error_gone());
 }
 
 export async function removeItem(db: Db, userId: string, itemId: string): Promise<void> {
@@ -405,7 +427,7 @@ export async function removeItem(db: Db, userId: string, itemId: string): Promis
     rows(await tx.execute(sql`delete from list_items where id = ${itemId} returning id`)),
   ).catch(translate);
   // RLS hides what may not be deleted (a received gift), so nothing happens without an error
-  if (removed.length === 0) throw new UserError("That is no longer there.");
+  if (removed.length === 0) throw new UserError(m.error_gone());
 }
 
 export interface ReceivedGift {
@@ -426,7 +448,7 @@ export async function markItemReceived(db: Db, userId: string, itemId: string): 
         where i.id = ${itemId} order by e.created_at desc, e.id limit 1`),
     );
     // removed while the request was on its way
-    if (!gift) throw new UserError("That is no longer there.");
+    if (!gift) throw new UserError(m.error_gone());
     const contributors = Array.isArray(gift.contributors) ? (gift.contributors as string[]) : [];
     return { itemId, name: gift.name, contributors };
   }).catch(translate);
@@ -449,7 +471,7 @@ export async function revokeShareLink(db: Db, userId: string, linkId: string): P
     ),
   ).catch(translate);
   // an invitation accepted meanwhile is a membership now: saying "withdrawn" would mislead
-  if (revoked.length === 0) throw new UserError("It was already used or removed. Check who is on the list.");
+  if (revoked.length === 0) throw new UserError(m.error_link_used());
 }
 
 /** How invitations leave: the sender and the public origin (never taken from the request's Host header). */
@@ -473,8 +495,7 @@ export async function inviteByEmail(
   { send, origin }: Mailing,
 ): Promise<void> {
   const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
-  if (email.length > 254 || !EMAIL.test(email))
-    throw new UserError("Write an e-mail address, for example anna@example.com.");
+  if (email.length > 254 || !EMAIL.test(email)) throw new UserError(m.error_email_address());
   const invitation = await withUserContext(
     db,
     userId,
@@ -492,20 +513,18 @@ export async function inviteByEmail(
   const url = new URL(`/join/${invitation.token}/`, origin);
   await send({
     to: email,
-    subject: `${inviter} shared a wishlist with you: ${title}`,
-    text: `${inviter} invited you to the wishlist “${title}” on Mochi.\n\nOpen it here:\n${url}\n\nTo reserve a gift or to split one, sign in with this e-mail address (${email}).\n\nIf you do not know ${inviter}, ignore this message.\n`,
+    subject: m.mail_invite_subject({ inviter, title }),
+    text: `${m.mail_invite_body({ inviter, title })}\n\n${m.mail_invite_open()}\n${url}\n\n${m.mail_invite_how({ email })}\n\n${m.mail_invite_ignore({ inviter })}\n`,
     html: mailHtml({
-      title: `${inviter} shared a wishlist with you`,
-      paragraphs: [
-        `${inviter} invited you to the wishlist “${title}” on Mochi.`,
-        `To reserve a gift or to split one, sign in with this e-mail address (${email}).`,
-      ],
-      button: { label: "Open the wishlist", url: url.href },
-      footer: `If you do not know ${inviter}, ignore this message.`,
+      lang: currentLocale(),
+      title: m.mail_invite_title({ inviter }),
+      paragraphs: [m.mail_invite_body({ inviter, title }), m.mail_invite_how({ email })],
+      button: { label: m.mail_invite_button(), url: url.href },
+      footer: m.mail_invite_ignore({ inviter }),
     }),
   }).catch((error: unknown) => {
     console.error("sending an invitation failed:", (error as Error).message);
-    throw new UserError("The e-mail could not be sent. Try again later.");
+    throw new UserError(m.error_mail_send());
   });
 }
 
@@ -584,11 +603,7 @@ export async function acceptShare(db: Db, userId: string, token: string): Promis
     userId,
     async (tx) =>
       rows<{ list_id: string }>(await tx.execute(sql`select accept_share_token(${token}) as list_id`))[0].list_id,
-  ).catch((e) => {
-    if (pgError(e).message === "owner of the list") throw new UserError("This is your own list.");
-    if (/invalid share token/.test(pgError(e).message)) throw new UserError("This link is not valid any more.");
-    return translate(e);
-  });
+  ).catch(translate);
 }
 
 /** The list the caller already joined with this very link: an accepted invitation is used up. */
@@ -814,7 +829,7 @@ export async function reserveItem(db: Db, userId: string, itemId: string): Promi
   await withUserContext(db, userId, async (tx) => {
     // a page can be older than the list: without this the refusal would be the general "not allowed"
     if (!rows(await tx.execute(sql`select 1 from list_items where id = ${itemId}`)).length) {
-      throw new UserError("This wish is no longer on the list.");
+      throw new UserError(m.error_wish_gone());
     }
     const reservationId = rows<{ id: string }>(
       await tx.execute(sql`insert into reservations (item_id, reserved_by) values (${itemId}, ${userId}) returning id`),
@@ -834,7 +849,7 @@ export async function joinPool(db: Db, userId: string, poolId: string): Promise<
     const pool = rows<{ join_mode: "open" | "approval_required" }>(
       await tx.execute(sql`select join_mode from gift_pools where id = ${poolId}`),
     )[0];
-    if (!pool) throw new UserError("This gift is no longer available.");
+    if (!pool) throw new UserError(m.error_gift_gone());
     const approved =
       rows(
         await tx.execute(
@@ -859,8 +874,7 @@ export async function leavePool(db: Db, userId: string, poolId: string): Promise
 /** RLS hides the row from whoever is not the organizer (any more): nothing happens, without an error. */
 async function organizerUpdate(db: Db, userId: string, update: SQL): Promise<void> {
   const changed = await withUserContext(db, userId, async (tx) => rows(await tx.execute(update))).catch(translate);
-  if (changed.length === 0)
-    throw new UserError("Nothing changed. The gift may have a new organizer, or somebody has left.");
+  if (changed.length === 0) throw new UserError(m.error_nothing_changed());
 }
 
 export async function setJoinMode(

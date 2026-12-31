@@ -69,7 +69,7 @@ describe("rights of the application roles", () => {
       "mochi_app insert gift_pools": "organizer_id,reservation_id",
       "mochi_app update gift_pools": "join_mode,organizer_id",
       "mochi_app update join_requests": "decided_at,status",
-      "mochi_app update users": "display_name,updated_at",
+      "mochi_app update users": "display_name,locale,locale_chosen,name_card_closed,updated_at",
     });
   });
 

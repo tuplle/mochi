@@ -31,6 +31,7 @@
     "db:reset": "podman compose down -v && podman compose up -d --wait",
     "db:logs": "podman compose logs -f db",
     "fmt": "prettier --write .",
+    "i18n:compile": "paraglide-js compile --project ./project.inlang --outdir ./src/paraglide --strategy baseLocale --emit-ts-declarations",
     "fmt.check": "prettier --check .",
     "lint": "eslint \"src/**/*.ts*\" \"tests/**/*.{ts,mjs}\"",
     "serve": "node --env-file-if-exists=.env server/entry.fastify",
@@ -50,6 +51,8 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@fontsource-variable/nunito-sans": "^6.0.1",
+    "@inlang/paraglide-js": "3.5.1",
+    "@inlang/plugin-message-format": "^4.6.4",
     "@playwright/test": "^1.66.1",
     "@qwik.dev/core": "^2.0.0-rc.6",
     "@qwik.dev/router": "^2.0.0-rc.6",

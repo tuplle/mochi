@@ -1,4 +1,6 @@
 import { component$ } from "@qwik.dev/core";
+import { personName } from "~/lib/i18n/format";
+import { m } from "~/lib/i18n/m";
 import { Form, Link, routeAction$, routeLoader$, type DocumentHead, type RequestHandler } from "@qwik.dev/router";
 import { getDb } from "~/lib/db/server";
 import { rateLimiter } from "~/lib/rate-limit";
@@ -19,7 +21,7 @@ const allowLookup = rateLimiter(30, 60_000);
 export const onRequest: RequestHandler = (ev) => {
   if (allowLookup(ev.clientConn.ip ?? "unknown")) return;
   ev.headers.set("retry-after", "60");
-  throw ev.error(429, "Too many requests. Wait a minute and try again.");
+  throw ev.error(429, m.error_too_many_wait());
 };
 
 /** Holds the token of the list a signed-out visitor asked to join. */
@@ -69,7 +71,9 @@ export const useJoin = routeAction$(async (_, ev) => {
   try {
     listId = await acceptShare(getDb(ev.env), userId, ev.params.token);
   } catch (e) {
-    if (e instanceof UserError) return { ok: false as const, message: e.message };
+    // compared here: the page may be in another language than this answer (switched in another tab)
+    if (e instanceof UserError)
+      return { ok: false as const, message: e.message, invalid: e.message === m.error_link_invalid() };
     throw e;
   }
   throw ev.redirect(302, `/lists/${listId}/`);
@@ -95,19 +99,14 @@ export default component$(() => {
   if (!list) {
     return (
       <div class="mx-auto w-full max-w-md">
-        <EmptyState
-          page
-          pose="surprised"
-          title="This link is not valid any more"
-          text="Ask the person who shared the list for a new link."
-        >
+        <EmptyState page pose="surprised" title={m.invite_invalid_title()} text={m.invite_invalid_text()}>
           <div class="flex flex-wrap justify-center gap-2">
             <Link href="/" class="btn btn-primary">
-              Go to Mochi
+              {m.invite_home()}
             </Link>
             {!signedIn && (
               <Link href={loginUrl(`/join/${token}/`)} class="btn btn-ghost">
-                Already joined? Sign in
+                {m.invite_already()}
               </Link>
             )}
           </div>
@@ -124,39 +123,31 @@ export default component$(() => {
           <Mascot pose="happy" class="w-28" />
           <div>
             <h1 class="text-2xl font-bold">{list.title}</h1>
-            <p class="text-neutral">{list.ownerName}'s list</p>
+            <p class="text-neutral">{m.list_owner({ name: personName(list.ownerName) })}</p>
             <EventDate date={list.eventDate} />
           </div>
           {list.description && <div class="text-neutral whitespace-pre-line">{list.description}</div>}
-          <p>Join to reserve a gift or to split one with the others.</p>
-          {list.invitation && (
-            <p class="text-neutral text-sm">
-              This invitation was sent to one e-mail address. Sign in with that address to join.
-            </p>
-          )}
+          <p>{m.join_intro()}</p>
+          {list.invitation && <p class="text-neutral text-sm">{m.join_invitation_note()}</p>}
           {signedIn ? (
             <Form action={join}>
-              <button class="btn btn-primary">Join this list</button>
+              <button class="btn btn-primary">{m.join_button()}</button>
             </Form>
           ) : (
             <Form action={signInToJoin}>
-              <button class="btn btn-primary">Sign in to join</button>
+              <button class="btn btn-primary">{m.join_signin_button()}</button>
             </Form>
           )}
           {join.value && !join.value.ok && (
             <div role="alert" class="alert alert-error">
-              <span>
-                {list.invitation && join.value.message === "This link is not valid any more."
-                  ? "This account cannot accept the invitation. Sign in with the e-mail address that received it. If you already did, this invitation cannot be used."
-                  : join.value.message}
-              </span>
+              <span>{list.invitation && join.value.invalid ? m.join_error_invitation() : join.value.message}</span>
             </div>
           )}
         </div>
       </div>
 
       {list.items.length === 0 ? (
-        <EmptyState pose="sleepy" title="Nothing on the list yet." />
+        <EmptyState pose="sleepy" title={m.join_empty()} />
       ) : (
         <ul class="flex flex-col gap-3">
           {list.items.map((item) => (
@@ -174,13 +165,9 @@ export default component$(() => {
 });
 
 export const head: DocumentHead = ({ url }) => ({
-  title: "Shared wishlist · Mochi",
+  title: m.invite_meta(),
   meta: [
     { name: "robots", content: "noindex" },
-    ...socialMeta(
-      url.origin,
-      "A wishlist was shared with you",
-      "See the wishes, then reserve a gift or split one with the others.",
-    ),
+    ...socialMeta(url.origin, m.invite_card_title(), m.invite_card_text()),
   ],
 });

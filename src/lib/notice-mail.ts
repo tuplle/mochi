@@ -4,6 +4,9 @@
  * notice is handed out once (a failed send is logged, not retried).
  */
 import type { Pool } from "pg";
+import { formatPercent } from "./i18n/format";
+import { toLocale, type Locale } from "./i18n/locale";
+import { m } from "./i18n/m";
 import type { MailSender } from "./mail";
 import { mailHtml } from "./mail-html";
 
@@ -12,9 +15,14 @@ interface QueuedGift {
   list_title: string;
   item_name: string;
   share: string | null;
+  /** of the recipient's account; null until a page was seen */
+  locale: string | null;
 }
 
-const shareText = (share: QueuedGift["share"]) => (share === null ? "no share set" : `your share: ${Number(share)}%`);
+const shareText = (share: QueuedGift["share"], locale: Locale) =>
+  share === null
+    ? m.mail_no_share({}, { locale })
+    : m.mail_share({ share: formatPercent(Number(share), locale) }, { locale });
 const bullets = (lines: string[]) => lines.map((line) => `- ${line}`).join("\n");
 
 export async function sendNoticeMails(authPool: Pool, sendMail: MailSender): Promise<void> {
@@ -23,19 +31,21 @@ export async function sendNoticeMails(authPool: Pool, sendMail: MailSender): Pro
   for (const gift of rows) byEmail.set(gift.email, [...(byEmail.get(gift.email) ?? []), gift]);
 
   for (const [to, gifts] of byEmail) {
+    // the recipient's language, not that of whoever deleted the list
+    const locale = toLocale(gifts[0].locale);
+    const quoted = (title: string) => m.mail_quoted({ title }, { locale });
     const lists = [...new Set(gifts.map((g) => g.list_title))];
     const items = lists.map((title) => ({
-      heading: `“${title}”`,
-      lines: gifts.filter((g) => g.list_title === title).map((g) => `${g.item_name} (${shareText(g.share)})`),
+      heading: quoted(title),
+      lines: gifts.filter((g) => g.list_title === title).map((g) => `${g.item_name} (${shareText(g.share, locale)})`),
     }));
-    const intro = "A list was deleted, and with it these gifts you were part of:";
+    const intro = m.mail_deleted_intro({}, { locale });
     const text = items.map((i) => `${i.heading}\n${bullets(i.lines)}`).join("\n\n");
-    const titles = lists.map((t) => `“${t}”`).join(", ");
     await sendMail({
       to,
-      subject: `Mochi: deleted ${titles}`,
+      subject: m.mail_deleted_subject({ count: lists.length, titles: lists.map(quoted).join(", ") }, { locale }),
       text: `${intro}\n\n${text}\n`,
-      html: mailHtml({ title: "A list was deleted", paragraphs: [intro], items }),
+      html: mailHtml({ lang: locale, title: m.mail_deleted_title({}, { locale }), paragraphs: [intro], items }),
     }).catch((error: unknown) => console.error("sending a notice e-mail failed:", (error as Error).message));
   }
 }

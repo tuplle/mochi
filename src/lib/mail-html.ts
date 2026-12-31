@@ -3,6 +3,8 @@
  * no images and nothing loaded from elsewhere: opening a mail tells nobody.
  * The colours are those of the theme in `global.css` (mail clients know no variables).
  */
+import type { Locale } from "./i18n/locale";
+
 const ENTITIES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
 export const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (c) => ENTITIES[c]);
@@ -11,13 +13,15 @@ const MUTED = "color:#494552;font-size:14px";
 
 /** Every value is plain text: it is escaped here, so callers must not escape or add markup. */
 export function mailHtml(mail: {
+  /** the language of everything in the mail */
+  lang: Locale;
   title: string;
   paragraphs: string[];
   button?: { label: string; url: string };
   items?: { heading: string; lines: string[] }[];
   footer?: string;
 }): string {
-  const { title, paragraphs, button, items = [], footer } = mail;
+  const { lang, title, paragraphs, button, items = [], footer } = mail;
   const paragraph = (text: string, style = "") => `<p style="margin:0 0 16px;${style}">${escapeHtml(text)}</p>`;
   const bullets = (lines: string[]) => lines.map((l) => `<li>${escapeHtml(l)}</li>`).join("");
   const list = items
@@ -33,7 +37,7 @@ export function mailHtml(mail: {
     : "";
 
   return (
-    `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
+    `<!doctype html><html lang="${lang}"><head><meta charset="utf-8">` +
     `<meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title></head>` +
     `<body style="margin:0;padding:24px;background:#fef7ff;color:#1f1929;font-family:'Nunito Sans',system-ui,sans-serif;font-size:16px;line-height:1.5">` +
     `<div style="max-width:480px;margin:0 auto;padding:24px;background:#ffffff;border-radius:24px;overflow-wrap:anywhere">` +

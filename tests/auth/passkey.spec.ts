@@ -3,6 +3,7 @@
  * registers and signs in through `auth.handler`, as a browser would.
  */
 import { randomUUID } from "node:crypto";
+import { withLocale } from "@qwik.dev/core";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createAuth } from "../../src/lib/auth";
@@ -122,13 +123,44 @@ describe("passkeys", () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ to: email, subject: "A passkey was added to your Mochi account" });
     expect(sent[0].text).toContain(`${BASE}/account/`);
-    expect(sent[0].html).toContain(`${BASE}/account/`);
+    const warning = "If it was not you, sign in and remove it on the account page.";
+    expect(sent[0].text).toBe(`A passkey was added to your Mochi account. ${warning}\n\n${BASE}/account/`);
+    for (const part of [
+      '<html lang="en">',
+      ">New passkey</h1>",
+      "A passkey was added to your Mochi account.</p>",
+      `${warning}</p>`,
+      `href="${BASE}/account/"`,
+      ">Your account</a>",
+    ])
+      expect(sent[0].html).toContain(part);
     sent.length = 0;
 
     const later = browser();
     expect((await signInWithPasskey(later, key)).status).toBe(200);
     expect((await later.session())?.user.id).toBe(userId);
     expect(Number((await passkeysOf(userId))[0].counter)).toBe(2);
+  });
+
+  it("is announced in the language of the browser that added it", async () => {
+    const { b } = await signedIn();
+    await withLocale("sk", () => register(b));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].subject).toBe("K tvojmu účtu v Mochi pribudol prístupový kľúč");
+    expect(sent[0].html).toContain('<html lang="sk">');
+    sent.length = 0;
+  });
+
+  it("is added even when the warning cannot be sent, which is logged", async () => {
+    const { b } = await signedIn();
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const send = vi.spyOn(sent, "push").mockImplementationOnce(() => {
+      throw new Error("smtp down");
+    });
+    expect((await register(b)).res.status).toBe(200);
+    await vi.waitFor(() => expect(log).toHaveBeenCalledWith("sending the passkey e-mail failed:", "smtp down"));
+    send.mockRestore();
+    log.mockRestore();
   });
 
   it("cannot be added without a session", async () => {

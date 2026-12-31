@@ -7,6 +7,7 @@
  * Social sign-in runs against stand-ins for GitHub and Google (`fetch` is stubbed).
  */
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { withLocale } from "@qwik.dev/core";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { callAuth, createAuth, displayNameFromEmail, initialDisplayName, stripProviderTokens, validateVerifiedEmail, withClientIp } from "../../src/lib/auth";
@@ -17,7 +18,7 @@ import { pgResult, resetTestDb, testUrls } from "../helpers/db";
 const urls = testUrls();
 const BASE = "http://localhost:5173";
 
-const sent: { to: string; subject: string; text: string }[] = [];
+const sent: { to: string; subject: string; text: string; html?: string }[] = [];
 const { auth, pool: authPool } = createAuth({
   databaseUrl: urls.auth,
   baseURL: BASE,
@@ -217,6 +218,64 @@ describe("magic link sign-in", () => {
     const link = await requestMagicLink(email);
     expect((await signInWith(link)).cookie).toMatch(/session_token=/);
     expect((await signInWith(link)).cookie).not.toMatch(/session_token=/);
+  });
+});
+
+describe("language and name card", () => {
+  it("the session carries what the app stored, and Better Auth writes none of it", async () => {
+    const address = `stored-${randomUUID()}@example.test`;
+    const { cookie } = await signInWith(await requestMagicLink(address, "198.51.100.79"), "198.51.100.79");
+    await owner.query("update users set locale = 'sk', locale_chosen = true, name_card_closed = true where email = $1", [
+      address,
+    ]);
+    const headers = new Headers({ cookie, origin: BASE });
+    const session = await auth.api.getSession({ headers });
+    expect(session!.user).toMatchObject({ locale: "sk", localeChosen: true, nameCardClosed: true });
+    // the endpoint is off for requests; a call from code must not get past the fields either
+    for (const body of [{ locale: "en" }, { localeChosen: false }, { nameCardClosed: false }]) {
+      // refused, or dropped with nothing left to do: which of the two depends on the field
+      await expect(auth.api.updateUser({ headers, body })).rejects.toThrow(/not allowed|No fields to update/);
+    }
+    expect(await rows("select locale, locale_chosen, name_card_closed from users where email = $1", [address])).toEqual(
+      [{ locale: "sk", locale_chosen: true, name_card_closed: true }],
+    );
+  });
+
+  it("writes the sign-in e-mail in the language of the request", async () => {
+    const ask = async (locale: "en" | "sk") => {
+      const address = `mail-${locale}-${randomUUID()}@example.test`;
+      await withLocale(locale, () =>
+        post("/api/auth/sign-in/magic-link", { email: address, callbackURL: "/" }, "198.51.100.78"),
+      );
+      await vi.waitFor(() => expect(sent.at(-1)?.to).toBe(address));
+      return sent.at(-1)!;
+    };
+    const slovak = await ask("sk");
+    expect(slovak.subject).toBe("Tvoj prihlasovací odkaz do Mochi");
+    expect(slovak.text).toContain("platí 10 minút");
+    expect(slovak.html).toContain("Odkaz platí 10 minút.</p>");
+    expect((await ask("en")).subject).toBe("Your Mochi sign-in link");
+  });
+
+  it("a sign-in cannot set them, and the session carries them", async () => {
+    const address = `lang-${randomUUID()}@example.test`;
+    const res = await post("/api/auth/sign-in/magic-link", {
+      email: address,
+      callbackURL: "/",
+      locale: "sk",
+      localeChosen: true,
+      nameCardClosed: true,
+    }, "198.51.100.77"); // its own address: the limit is per visitor
+    expect(res.status).toBe(200);
+    await vi.waitFor(() => expect(sent.at(-1)?.to).toBe(address));
+    const { cookie, response } = await signInWith(sent.at(-1)!.text.match(/https?:\/\/\S+/)![0], "198.51.100.77");
+    expect(response.status).toBe(302);
+    expect(response.headers.get("location")).not.toContain("error");
+    const session = await auth.api.getSession({ headers: new Headers({ cookie }) });
+    expect(session!.user).toMatchObject({ locale: null, localeChosen: false, nameCardClosed: false });
+    expect(await rows("select locale, locale_chosen, name_card_closed from users where email = $1", [address])).toEqual(
+      [{ locale: null, locale_chosen: false, name_card_closed: false }],
+    );
   });
 });
 

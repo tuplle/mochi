@@ -7,6 +7,10 @@ coverage
 /reports
 .stryker-tmp
 
+# Generated from messages/ (`pnpm i18n:compile`, or by the vite plugin)
+/src/paraglide
+project.inlang/cache
+
 # Dependencies and secrets
 node_modules
 .env

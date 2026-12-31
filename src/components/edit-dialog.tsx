@@ -1,6 +1,7 @@
 import { $, component$, Slot, sync$, useSignal } from "@qwik.dev/core";
 import { Form, type ActionStore } from "@qwik.dev/router";
 import type { CommandResult } from "~/lib/commands";
+import { m } from "~/lib/i18n/m";
 
 /**
  * A button that opens a form in a native popover. The fields are the children;
@@ -95,11 +96,11 @@ export const EditDialog = component$<{
             )}
             <div class="modal-action sm:col-span-2">
               <button type="button" class="btn btn-ghost" popovertarget={id} popovertargetaction="hide">
-                Cancel
+                {m.common_cancel()}
               </button>
               <button class="btn btn-primary" disabled={command.isRunning}>
                 {command.isRunning && <span class="loading loading-spinner" />}
-                {props.submitLabel ?? "Save"}
+                {props.submitLabel ?? m.common_save()}
               </button>
             </div>
           </Form>

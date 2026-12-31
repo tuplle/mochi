@@ -1,5 +1,6 @@
 import { component$ } from "@qwik.dev/core";
 import { Form, type ActionStore } from "@qwik.dev/router";
+import { m } from "~/lib/i18n/m";
 
 /**
  * A button that asks first. The dialog is a native popover, so it opens and
@@ -45,7 +46,7 @@ export const ConfirmAction = component$<{
               <input key={name} type="hidden" name={name} value={value} />
             ))}
             <button type="button" class="btn btn-ghost" popovertarget={id} popovertargetaction="hide" autofocus>
-              {confirm ? "Cancel" : "Close"}
+              {confirm ? m.common_cancel() : m.common_close()}
             </button>
             {confirm && (
               <button class={confirmClass ?? "btn btn-error"} disabled={command.isRunning}>

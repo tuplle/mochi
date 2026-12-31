@@ -8,8 +8,10 @@ import { Icon } from "~/components/icon";
 import { PoolPanel, splitLabel } from "~/components/pool-panel";
 import { WishIcon } from "~/components/wish-icon";
 import { WishText } from "~/components/wish-text";
+import { personName } from "~/lib/i18n/format";
 import type { GuestItem, GuestListView } from "~/lib/services/wishlist";
 import type { CommandAction } from "~/routes/lists/[id]";
+import { m } from "~/lib/i18n/m";
 
 /** Guest view: reservations and gift pools. */
 export const GuestView = component$<{ view: GuestListView; command: CommandAction }>(({ view, command }) => {
@@ -21,19 +23,25 @@ export const GuestView = component$<{ view: GuestListView; command: CommandActio
       <header class="flex flex-col gap-2">
         <Link href="/shared/" class="btn btn-ghost -ml-2 w-fit px-2">
           <Icon svg={ArrowLeft} />
-          Shared with me
+          {m.nav_shared()}
         </Link>
         <div class="wrap-anywhere">
           <h1 class="text-2xl font-bold">{view.list.title}</h1>
-          <p class="text-neutral">{view.list.ownerName ? `${view.list.ownerName}'s list` : "Shared with you"}</p>
+          <p class="text-neutral">
+            {view.list.ownerName ? m.list_owner({ name: personName(view.list.ownerName) }) : m.guest_shared_with_you()}
+          </p>
           <EventDate date={view.list.eventDate} />
           {view.list.description && <p class="text-neutral whitespace-pre-line">{view.list.description}</p>}
-          <p class="text-neutral pt-2 text-sm">{`${view.list.ownerName ?? "The owner"} never sees what you reserve.`}</p>
+          <p class="text-neutral pt-2 text-sm">
+            {view.list.ownerName
+              ? m.guest_never_sees({ name: personName(view.list.ownerName) })
+              : m.guest_never_sees_owner()}
+          </p>
         </div>
       </header>
 
       {view.items.length === 0 ? (
-        <EmptyState pose="sleepy" title="Nothing on this list yet." />
+        <EmptyState pose="sleepy" title={m.guest_empty()} />
       ) : (
         <ul class="flex flex-col gap-3">
           {view.items.map((item) => (
@@ -44,7 +52,7 @@ export const GuestView = component$<{ view: GuestListView; command: CommandActio
 
       {view.finished.length > 0 && (
         <details class="collapse-arrow bg-base-100 shadow-bloom collapse">
-          <summary class="collapse-title font-bold">Finished gifts you were part of ({view.finished.length})</summary>
+          <summary class="collapse-title font-bold">{m.guest_finished({ count: view.finished.length })}</summary>
           <div class="collapse-content">
             <ul class="list">
               {view.finished.map((f) => (
@@ -52,8 +60,8 @@ export const GuestView = component$<{ view: GuestListView; command: CommandActio
                   <div class="min-w-0 wrap-anywhere">
                     <div class="font-bold">{f.name}</div>
                     <ul class="text-neutral">
-                      {f.members.map((m) => (
-                        <li key={m.userId}>{`${m.name}: ${splitLabel(m)}`}</li>
+                      {f.members.map((member) => (
+                        <li key={member.userId}>{`${personName(member.name)}: ${splitLabel(member)}`}</li>
                       ))}
                     </ul>
                   </div>
@@ -69,14 +77,10 @@ export const GuestView = component$<{ view: GuestListView; command: CommandActio
           command={command}
           cmd="leaveList"
           buttonClass="btn btn-ghost text-error -ml-4"
-          label="Leave this list"
-          title="Leave this list?"
-          text={
-            organizesShared
-              ? "Others joined a gift you organize. Hand it over first, then you can leave."
-              : "You also leave every unfinished gift on it; a gift only you are in becomes free again. To come back you need a share link."
-          }
-          confirm={organizesShared ? undefined : "Leave list"}
+          label={m.guest_leave()}
+          title={m.guest_leave_ask()}
+          text={organizesShared ? m.guest_leave_organizer() : m.guest_leave_text()}
+          confirm={organizesShared ? undefined : m.guest_leave_confirm()}
         />
       </div>
     </>
@@ -107,13 +111,13 @@ const GuestItemCard = component$<{ item: GuestItem; canReserve: boolean; command
 /** Beside the wish: reserve it, or whether somebody has. */
 const ReserveState = component$<{ item: GuestItem; canReserve: boolean; command: CommandAction }>(
   ({ item, canReserve, command }) => {
-    if (item.reservation) return <span class="badge badge-neutral">Reserved</span>;
-    if (!canReserve) return <span class="badge badge-ghost">Available</span>;
+    if (item.reservation) return <span class="badge badge-neutral">{m.wish_reserved()}</span>;
+    if (!canReserve) return <span class="badge badge-ghost">{m.guest_available()}</span>;
     return (
       <Form action={command}>
         <input type="hidden" name="cmd" value="reserve" />
         <input type="hidden" name="itemId" value={item.id} />
-        <button class="btn btn-primary">Reserve</button>
+        <button class="btn btn-primary">{m.guest_reserve()}</button>
       </Form>
     );
   },
@@ -128,26 +132,24 @@ const JoinState = component$<{
   const asks = r.joinMode === "approval_required";
   let content = null;
   if (r.hasApprovedRequest) {
-    content = <PoolButton command={command} poolId={r.poolId} label="Your request was approved: join" primary />;
+    content = <PoolButton command={command} poolId={r.poolId} label={m.guest_approved_join()} primary />;
   } else if (asks && r.hasPendingRequest) {
     // plain text with an icon: an outlined pill looked like a button
     content = (
       <p class="text-neutral flex items-center gap-2">
         <Icon svg={Clock} />
-        Request sent, waiting for the organizer
+        {m.guest_request_sent()}
       </p>
     );
   } else if (asks && r.hasDeclinedRequest) {
     content = (
       <p class="text-neutral flex items-center gap-2">
         <Icon svg={X} />
-        The organizer declined your request
+        {m.guest_declined()}
       </p>
     );
   } else if (canReserve) {
-    content = (
-      <PoolButton command={command} poolId={r.poolId} label={asks ? "Ask to join this gift" : "Join this gift"} />
-    );
+    content = <PoolButton command={command} poolId={r.poolId} label={asks ? m.guest_ask_join() : m.guest_join()} />;
   }
   return <div class="flex flex-wrap items-center gap-2">{content}</div>;
 });

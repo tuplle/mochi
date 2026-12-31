@@ -29,6 +29,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm fmt.check
+      # the texts as typed functions, for lint and the type check
+      - run: pnpm i18n:compile
       - run: pnpm lint
       - run: pnpm build.types
       - run: pnpm test.unit

@@ -1,4 +1,5 @@
 import { formatDay } from "~/lib/format-day";
+import { m } from "~/lib/i18n/m";
 
 /** The day a list is for. A plain function, not a component. */
 export function EventDate({ date }: { date: string | null }) {
@@ -14,7 +15,7 @@ export function EventDate({ date }: { date: string | null }) {
 export function EventDateField({ saved }: { saved?: string | null }) {
   return (
     <label class="input w-full sm:col-span-2">
-      <span class="label">Date (optional)</span>
+      <span class="label">{m.field_date()}</span>
       <input
         type="date"
         name="eventDate"

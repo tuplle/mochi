@@ -1,5 +1,6 @@
 /** Invitations by e-mail: who may accept, the daily limit, and what the owner sees. */
 import { randomUUID } from "node:crypto";
+import { withLocale } from "@qwik.dev/core";
 import { sql } from "drizzle-orm";
 import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -153,6 +154,37 @@ describe("inviting by e-mail", () => {
     );
     expect(log).toHaveBeenCalledWith("sending an invitation failed:", "smtp down");
     log.mockRestore();
+  });
+
+  it("says who invites, to what and how to accept", async () => {
+    const { owner, listId } = await list("Picnic");
+    await invite(owner, listId, "h@example.test");
+    const mail = sent.at(-1)!;
+    const url = `https://mochi.example/join/${tokenIn(mail)}/`;
+    expect(mail.text).toBe(
+      "PicnicOwner invited you to the wishlist “Picnic” on Mochi.\n\n" +
+        `Open it here:\n${url}\n\n` +
+        "To reserve a gift or to split one, sign in with this e-mail address (h@example.test).\n\n" +
+        "If you do not know PicnicOwner, ignore this message.\n",
+    );
+    for (const part of [
+      ">PicnicOwner shared a wishlist with you</h1>",
+      "PicnicOwner invited you to the wishlist “Picnic” on Mochi.</p>",
+      "sign in with this e-mail address (h@example.test).</p>",
+      `href="${url}"`,
+      ">Open the wishlist</a>",
+      "If you do not know PicnicOwner, ignore this message.</p>",
+    ])
+      expect(mail.html).toContain(part);
+  });
+
+  it("writes the invitation in the language of whoever sends it", async () => {
+    const { owner, listId } = await list("Oslava");
+    await withLocale("sk", () => invite(owner, listId, "sk@example.test"));
+    const mail = sent.at(-1)!;
+    expect(mail.subject).toBe("OslavaOwner s tebou zdieľa zoznam prianí: Oslava");
+    expect(mail.text).toContain("do zoznamu „Oslava“");
+    expect(mail.html).toContain('<html lang="sk">');
   });
 
   it("keeps a title typed over several lines on one line of the subject", async () => {

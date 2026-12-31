@@ -8,6 +8,7 @@ import { loginUrl } from "~/lib/redirect";
 import { listMyLists } from "~/lib/services/wishlist";
 import { currentUserId } from "~/lib/session";
 import { useOpenLink } from "../layout";
+import { m } from "~/lib/i18n/m";
 
 export const onRequest: RequestHandler = (ev) => {
   if (!currentUserId(ev)) throw ev.redirect(302, loginUrl("/shared/"));
@@ -24,17 +25,13 @@ export default component$(() => {
   const openLink = useOpenLink();
   return (
     <div class="flex flex-col gap-6">
-      <h1 class="text-2xl font-bold">Shared with me</h1>
+      <h1 class="text-2xl font-bold">{m.nav_shared()}</h1>
       {lists.value.length === 0 ? (
-        <EmptyState
-          pose="sleepy"
-          title="Nothing shared with you yet"
-          text="When somebody sends you a link, their list shows up here."
-        />
+        <EmptyState pose="sleepy" title={m.shared_empty_title()} text={m.shared_empty_text()} />
       ) : (
         <section>
           {/* the cards are `h3`: no level is skipped */}
-          <h2 class="sr-only">Lists</h2>
+          <h2 class="sr-only">{m.shared_lists()}</h2>
           <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {lists.value.map((list) => (
               <li key={list.id} class="min-w-0">
@@ -51,4 +48,4 @@ export default component$(() => {
   );
 });
 
-export const head: DocumentHead = { title: "Shared with me · Mochi" };
+export const head: DocumentHead = () => ({ title: m.shared_meta() });

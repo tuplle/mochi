@@ -36,6 +36,7 @@ account page; `SESSION_DAYS` sets after how many days without use a session ends
 | ------------------------------------------------------------- | ----------------------------------------------------------------------- |
 | `pnpm dev` / `pnpm build` / `pnpm serve`                      | Dev server / production build / run the built Fastify server            |
 | `pnpm lint`, `pnpm build.types`                               | ESLint, TypeScript                                                      |
+| `pnpm i18n:compile`                                           | Generate `src/paraglide` from `messages/` (dev and build do it too)     |
 | `pnpm test.unit`                                              | Unit tests (no database)                                                |
 | `pnpm test.integration`                                       | RLS, Better Auth and service tests against `mochi_test` (wipes it)      |
 | `pnpm build && pnpm test.e2e`                                 | HTTP end-to-end test against the built server                           |

@@ -39,3 +39,7 @@ server
 .agents
 drizzle/migrations
 AGENTS.md
+
+# Generated from messages/
+src/paraglide
+project.inlang

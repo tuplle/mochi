@@ -3,6 +3,8 @@ import { sql } from "drizzle-orm";
 import type { Pool } from "pg";
 import type { Db } from "../db/client";
 import { withUserContext } from "../db/context";
+import type { Locale } from "../i18n/locale";
+import { m } from "../i18n/m";
 import { UserError, listMyLists, ownerListView, rows } from "./wishlist";
 
 /** White space collapsed, 1–60 code points, nothing invisible or able to reorder the text around it. */
@@ -11,10 +13,9 @@ export function cleanDisplayName(value: unknown): string {
   // at least one letter, digit, punctuation mark or symbol that can be seen: some "letters"
   // (Hangul fillers) and the blank Braille pattern show as nothing
   const visible = name.replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, "");
-  if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(visible)) throw new UserError("Enter your name.");
-  if ([...name].length > 60) throw new UserError("The name can have at most 60 characters.");
-  if (/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(name))
-    throw new UserError("The name contains characters that are not allowed.");
+  if (!/[\p{L}\p{N}\p{P}\p{S}]/u.test(visible)) throw new UserError(m.error_name_empty());
+  if ([...name].length > 60) throw new UserError(m.error_name_long());
+  if (/[\p{Cc}\p{Cs}\p{Bidi_Control}]/u.test(name)) throw new UserError(m.error_name_characters());
   return name;
 }
 
@@ -24,6 +25,19 @@ export async function updateDisplayName(db: Db, userId: string, value: unknown):
     tx.execute(sql`update users set display_name = ${name}, updated_at = now() where id = ${userId}`),
   );
   return name;
+}
+
+/** The language last used; `chosen` when the person picked it themselves. */
+export async function saveLanguage(db: Db, userId: string, locale: Locale, chosen: boolean): Promise<void> {
+  await withUserContext(db, userId, (tx) =>
+    tx.execute(sql`update users set locale = ${locale}, locale_chosen = ${chosen} where id = ${userId}`),
+  );
+}
+
+export async function markNameCardClosed(db: Db, userId: string): Promise<void> {
+  await withUserContext(db, userId, (tx) =>
+    tx.execute(sql`update users set name_card_closed = true where id = ${userId}`),
+  );
 }
 
 /** See `erase_my_account()`: the row stays as "Deleted user", everything identifying goes. */
@@ -38,11 +52,13 @@ export async function eraseAccount(db: Db, userId: string): Promise<void> {
  */
 export async function exportAccount(db: Db, authPool: Pool, userId: string) {
   const profile = (
-    await authPool.query("select email, display_name as name, image, invites_at, created_at from users where id = $1", [
-      userId,
-    ])
+    await authPool.query(
+      `select email, display_name as name, image, locale, locale_chosen, name_card_closed, invites_at, created_at
+       from users where id = $1`,
+      [userId],
+    )
   ).rows[0];
-  if (!profile) throw new UserError("That account does not exist.");
+  if (!profile) throw new UserError(m.error_account_missing());
   const sessions = (
     await authPool.query(
       "select created_at, expires_at, ip_address, user_agent from sessions where user_id = $1 order by created_at",

@@ -11,3 +11,6 @@
 !drizzle
 !public
 !src
+!project.inlang
+project.inlang/cache
+!messages

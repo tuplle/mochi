@@ -21,7 +21,8 @@ export interface User extends Visitor {
 let clients = 0;
 
 export const test = base.extend<
-  { visitor: () => Promise<Visitor>; signedIn: (prefix: string) => Promise<User> },
+  // `locale` is the browser's, such as "sk-SK"; without it the browser speaks English
+  { visitor: (locale?: string) => Promise<Visitor>; signedIn: (prefix: string, locale?: string) => Promise<User> },
   { app: AppServer }
 >({
   app: [
@@ -40,10 +41,11 @@ export const test = base.extend<
     const errors: string[] = [];
     const contexts: BrowserContext[] = [];
 
-    await use(async () => {
+    await use(async (locale) => {
       const n = ++clients;
       const context = await browser.newContext({
         baseURL: app.baseURL,
+        locale: locale ?? testInfo.project.use.locale,
         viewport: testInfo.project.use.viewport,
         extraHTTPHeaders: { "x-test-ip": `10.${testInfo.parallelIndex}.${n >> 8}.${n & 255}` },
       });
@@ -65,8 +67,8 @@ export const test = base.extend<
   },
 
   signedIn: async ({ app, visitor }, use) => {
-    await use(async (prefix) => {
-      const { context, page } = await visitor();
+    await use(async (prefix, locale) => {
+      const { context, page } = await visitor(locale);
       // the display name of a new account is the part before the @
       const name = `${prefix}-${randomBytes(3).toString("hex")}`;
       const email = `${name}@example.test`;

@@ -560,12 +560,17 @@ try {
   const card = "How should we call you?";
   const accountLink = (name) => new RegExp(`href="/account/"[^>]*>(?:(?!</a>)[\\s\\S])*${name}`);
   const nora = new Client();
-  await signIn(nora, `nora-${Date.now()}@example.test`);
+  const noraEmail = `nora-${Date.now()}@example.test`;
+  await signIn(nora, noraEmail);
   const noraHome = (await nora.get("/")).text;
   check("a new user is asked how to be called", noraHome.includes(card));
   check("the name in the navbar links to the account page", accountLink("nora-\\d+").test(noraHome));
-  await nora.act("/", {}, "Not now");
+  const notNow = await nora.act("/", {}, "Not now");
   check("closing the card is remembered", !(await nora.get("/")).text.includes(card));
+  const noraElsewhere = new Client();
+  await signIn(noraElsewhere, noraEmail);
+  check("also in another browser", !(await noraElsewhere.get("/")).text.includes(card));
+  check("without a cookie of its own", notNow.status === 200 && !nora.jar.has("mochi_name_card"));
   await nora.act(joinPath, {}, "Join this list");
   const renamed = await nora.act("/account/", { name: "  Nora   Novak " });
   check("renaming says so", renamed.status === 200 && renamed.text.includes("Name saved."), String(renamed.status));
@@ -1045,6 +1050,249 @@ try {
     shown(tooOften),
   );
   check("... which says to wait", (await clicker.get("/login/?error=429")).text.includes("Too many tries"));
+
+  console.log("## language");
+  const langOf = (res) => res.text.match(/<html[^>]*\slang="([^"]+)"/)?.[1];
+  const speaking = (client, path, acceptLanguage) =>
+    client.req(path, { headers: { accept: "text/html", "accept-language": acceptLanguage } });
+  const choose = (client, locale, redirectTo = "/", headers) =>
+    client.req("/language/", { form: { locale, redirectTo }, headers });
+
+  const polyglot = new Client();
+  const first = await speaking(polyglot, "/", "sk-SK,sk;q=0.9,en;q=0.8");
+  check("the browser's language is used, without a cookie", langOf(first) === "sk" && !polyglot.jar.has("locale"));
+  check("a page says what it varies by", /accept-language/i.test(first.headers.get("vary") ?? ""));
+  check(
+    "every page offers both languages and says where the choice is kept",
+    first.text.includes('action="/language/"') &&
+      first.text.includes(">Slovenčina<") &&
+      first.text.includes(">English<"),
+  );
+  const switched = await choose(polyglot, "sk", "/privacy/");
+  check(
+    "switching goes back to the page",
+    switched.status === 303 && switched.location === "/privacy/",
+    switched.status,
+  );
+  const chosen = polyglot.lastSetCookies.find((c) => c.startsWith("locale=")) ?? "";
+  check(
+    "the choice is kept in a protected cookie for a year",
+    chosen.startsWith("locale=sk") &&
+      /httponly/i.test(chosen) &&
+      /samesite=lax/i.test(chosen) &&
+      /max-age=31449600/i.test(chosen),
+    chosen,
+  );
+  check("and beats the browser", langOf(await speaking(polyglot, "/", "en")) === "sk");
+  check("also on an error page", langOf(await speaking(polyglot, "/no-such-page/", "en")) === "sk");
+  for (const target of ["https://evil.example/", "//evil.example/", "/\\evil.example"]) {
+    const res = await choose(new Client(), "sk", target);
+    check(`switching never leaves the app (${target})`, res.status === 303 && res.location === "/", res.location);
+  }
+  const passerby = new Client();
+  const bad = await choose(passerby, "de");
+  check("an unknown language is ignored", bad.status === 303 && !passerby.jar.has("locale"));
+  const direct = await passerby.req("/language/");
+  check("opening the address goes home", direct.status === 302 && direct.location === "/", direct.status);
+  check(
+    "another site cannot switch it",
+    (await choose(passerby, "sk", "/", { origin: "https://evil.example" })).status === 403,
+  );
+
+  const address = `lang-${Date.now()}@example.test`;
+  const laptop = new Client();
+  await signIn(laptop, address);
+  await choose(laptop, "sk");
+  const phone = new Client();
+  await signIn(phone, address);
+  phone.jar.delete("locale");
+  check(
+    "the account's choice follows to another device",
+    langOf(await speaking(phone, "/", "en")) === "sk" && phone.jar.get("locale") === "sk",
+  );
+  await choose(phone, "en");
+  const borrowed = new Client();
+  await choose(borrowed, "sk");
+  await signIn(borrowed, address);
+  check(
+    "at sign-in the account's choice wins over the cookie",
+    langOf(await speaking(borrowed, "/", "sk")) === "en" && borrowed.jar.get("locale") === "en",
+  );
+  const newcomer = `lang-new-${Date.now()}@example.test`;
+  const before = new Client();
+  await choose(before, "sk");
+  await signIn(before, newcomer);
+  await speaking(before, "/", "en");
+  const later = new Client();
+  await signIn(later, newcomer);
+  later.jar.delete("locale");
+  check("a choice made before signing in becomes the account's", langOf(await speaking(later, "/", "en")) === "sk");
+
+  console.log("## Slovak");
+  const sk = JSON.parse(readFileSync(join(ROOT, "messages/sk.json"), "utf8"));
+  // what a person can read or hear: the text and the attributes that are spoken or shown
+  const readable = (html) => {
+    const markup = html.replace(/<(script|style)\b[\s\S]*?<\/\1>|<!--[\s\S]*?-->/g, " ");
+    const spoken = [
+      ...markup.matchAll(/\s(?:aria-label|title|placeholder|alt|content|data-copy|data-done|data-announce)="([^"]*)"/g),
+    ];
+    return [markup.replace(/<[^>]*>/g, " "), ...spoken.map((match) => match[1])].join("\n");
+  };
+  const ENGLISH =
+    /(?<![\p{L}_-])(the|you|your|and|with|wish|wishes|gift|gifts|sign|save|add|edit|remove|delete|join|share|cancel|copy|back)(?![\p{L}_-])/giu;
+  /** the page as a Slovak browser gets it; `keys` are messages that have to be on it */
+  const inSlovak = async (name, client, path, ...keys) => {
+    const res = await speaking(client, path, "sk");
+    const english = [...new Set(readable(res.text).match(ENGLISH) ?? [])];
+    const missing = keys.filter((key) => !sk[key] || !res.text.includes(sk[key]));
+    check(
+      `${name} is in Slovak`,
+      langOf(res) === "sk" && english.length === 0 && missing.length === 0,
+      `english: ${english.join(" ")} missing: ${missing.join(" ")}`,
+    );
+    return res.text;
+  };
+  const values = (html, name) => [
+    ...new Set(
+      [
+        ...html.matchAll(
+          new RegExp(`name="${name}"[^>]*value="([0-9a-f-]{36})"|value="([0-9a-f-]{36})"[^>]*name="${name}"`, "g"),
+        ),
+      ].map((match) => match[1] ?? match[2]),
+    ),
+  ];
+  const stamp = Date.now();
+  const person = async (name) => {
+    const client = new Client();
+    await signIn(client, `${name}-${stamp}@example.test`);
+    return client;
+  };
+
+  const passer = new Client();
+  await inSlovak("the landing page", passer, "/", "landing_title", "landing_start", "preview_title");
+  await inSlovak("the sign-in page", passer, "/login/", "login_title", "login_submit");
+  await inSlovak("an unknown address", passer, "/neznama-stranka/", "not_found_title", "app_back");
+  await inSlovak("an invalid link", passer, "/join/nope/", "invite_invalid_title", "invite_invalid_text");
+  const skPrivacy = await inSlovak("the privacy page", passer, "/privacy/", "privacy_title");
+  const enPrivacy = (await speaking(passer, "/privacy/", "en")).text;
+  for (const [language, html, sentence] of [
+    ["Slovak", skPrivacy, "jazyk, ktorý si vyberieš"],
+    ["English", enPrivacy, "the language you chose"],
+  ]) {
+    check(
+      `${language} privacy page names the controller and the language cookie`,
+      html.includes("E2E Operator") && html.includes(sentence) && !html.includes("remembers for a year that you"),
+    );
+  }
+  const headings = (html) => html.match(/<h2\b/g)?.length;
+  check("both say it under the same headings", headings(skPrivacy) === headings(enPrivacy));
+
+  const zuzana = await person("zuzana");
+  await inSlovak("the first visit after sign-in", zuzana, "/", "home_first_title", "home_name_title");
+  const skList = new URL((await zuzana.act("/", { title: "Narodeniny", eventDate: "2027-06-12" })).location, BASE)
+    .pathname;
+  for (const wish of [
+    { name: "Bicykel", price: "499,00", url: "https://shop.example/bicykel", description: "Modrý", priority: "2" },
+    { name: "Kniha", price: "15", priority: "1" },
+    { name: "Hrnček" },
+    { name: "Stan" },
+  ])
+    await zuzana.act(skList, { cmd: "addItem", ...wish });
+  await zuzana.act(skList, { cmd: "createLink" });
+  await zuzana.act(skList, { cmd: "invite", email: `priatelia-${stamp}@example.test` });
+  const skJoin =
+    new URL((await zuzana.get(skList)).text.match(/http:\/\/localhost:3996\/join\/[A-Za-z0-9_-]+/)[0]).pathname + "/";
+  await inSlovak("the invitation page", passer, skJoin, "join_intro", "join_signin_button");
+
+  const [jano, fero, eva] = [await person("jano"), await person("fero"), await person("eva")];
+  await inSlovak("the invitation page after sign-in", jano, skJoin, "join_button");
+  for (const guestOfZuzana of [jano, fero, eva]) await guestOfZuzana.act(skJoin, {}, "Join this list");
+  await inSlovak("a list with free wishes", jano, skList, "guest_reserve", "guest_leave");
+  const wishes = values((await jano.get(skList)).text, "itemId"); // Bicykel, Kniha, Hrnček, Stan
+  for (const id of wishes) await jano.act(skList, { cmd: "reserve", itemId: id });
+  const pools = values((await fero.get(skList)).text, "poolId"); // in the order of the wishes
+  await fero.act(skList, { cmd: "joinPool", poolId: pools[0] });
+  await fero.act(skList, { cmd: "joinPool", poolId: pools[2] });
+  for (const poolId of [pools[1], pools[3]]) {
+    await jano.act(skList, { cmd: "joinMode", poolId, mode: "approval_required" });
+    await eva.act(skList, { cmd: "joinPool", poolId });
+  }
+  await inSlovak(
+    "the organizer's list",
+    jano,
+    skList,
+    "pool_organizing",
+    "pool_equal",
+    "pool_approve",
+    "pool_hand_over",
+  );
+  const requests = values((await jano.get(skList)).text, "requestId"); // Kniha, Stan
+  await jano.act(skList, { cmd: "decide", requestId: requests[1], decision: "decline" });
+  await inSlovak(
+    "the list of somebody waiting and declined",
+    eva,
+    skList,
+    "guest_request_sent",
+    "guest_declined",
+    "guest_join",
+  );
+  await inSlovak("a member's list", fero, skList, "pool_member", "pool_leave_member");
+  await zuzana.act(skList, { cmd: "receive", itemId: wishes[2] });
+  await zuzana.act(
+    skList,
+    { cmd: "editItem", itemId: wishes[0], name: "Bicykel", price: "450", url: "", description: "" },
+    'value="editItem"',
+  );
+  await zuzana.act(skList, { cmd: "removeItem", itemId: wishes[3] });
+  await zuzana.act(skList, { cmd: "addItem", name: "Lampa" });
+  await inSlovak("a list with a finished gift", jano, skList, "guest_reserve");
+  await inSlovak("the lists shared with me", jano, "/shared/", "nav_shared");
+  await inSlovak("the organizer's feed", jano, "/activity/", "activity_title", "activity_done");
+  await inSlovak("a member's feed", fero, "/activity/", "activity_title");
+  await inSlovak("the feed of somebody declined", eva, "/activity/", "activity_title");
+  await inSlovak("the owner's feed", zuzana, "/activity/", "activity_title");
+  await inSlovak("the account page", zuzana, "/account/", "account_data_title", "account_delete_button", "passkey_add");
+
+  for (const [name, path] of [
+    ["the owner's list", skList],
+    ["the owner's home", "/"],
+    ["the owner's feed", "/activity/"],
+  ]) {
+    const text = readable(await inSlovak(`${name} with received gifts`, zuzana, path));
+    const told = text.match(/rezerv|organiz|Pridať sa k darčeku|Opustiť zoznam|\d+([.,]\d+)?\s?%/gi);
+    check(
+      `${name} tells nothing about reservations, in Slovak either`,
+      !told,
+      String(told?.map((word) => text.slice(text.indexOf(word) - 80, text.indexOf(word) + 40))),
+    );
+  }
+
+  const mixed = await Promise.all(
+    Array.from({ length: 200 }, (_, i) => speaking(new Client(), "/neznama-stranka/", i % 2 ? "sk" : "en")),
+  );
+  check(
+    "requests at the same time keep to their own language",
+    mixed.every(
+      (res, i) => langOf(res) === (i % 2 ? "sk" : "en") && res.text.includes(i % 2 ? sk.app_back : "Back to Mochi"),
+    ),
+  );
+  // the router says what its loader data varies by; our own `Vary` must not replace that
+  const vary = (await passer.req("/privacy/q-loader-x.y.json")).headers.get("vary") ?? "";
+  check(
+    "loader data still varies by the page it is for",
+    /x-qwik-fullpath/i.test(vary) && /accept-language/i.test(vary),
+    vary,
+  );
+  const skAddress = `posta-${stamp}@example.test`;
+  await new Client().req("/api/auth/sign-in/magic-link", {
+    json: { email: skAddress, callbackURL: "/" },
+    headers: { "accept-language": "sk" },
+  });
+  await sleep(500);
+  check(
+    "the sign-in e-mail is in the visitor's language",
+    readFileSync(logPath, "utf8").includes(`to=${skAddress} subject=${sk.mail_signin_subject}`),
+  );
 
   console.log("## configuration");
   const unset = spawnSync("node", ["server/entry.fastify.js"], {

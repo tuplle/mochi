@@ -7,6 +7,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import * as schema from "../../drizzle/schema";
 import { mailHtml } from "./mail-html";
+import { currentLocale, m } from "./i18n/m";
 import type { EnvGetter, MailSender } from "./mail";
 import { rateLimiter } from "./rate-limit";
 import { sessionDays } from "./required-env";
@@ -107,6 +108,12 @@ export function createAuth(config: AuthConfig) {
       // The core `name` field is stored in `users.display_name`.
       fields: { name: "displayName" },
       validateUserInfo: validateVerifiedEmail,
+      // the session carries them; `input: false`: no endpoint of Better Auth writes them
+      additionalFields: {
+        locale: { type: "string", required: false, input: false },
+        localeChosen: { type: "boolean", required: false, input: false, defaultValue: false },
+        nameCardClosed: { type: "boolean", required: false, input: false, defaultValue: false },
+      },
     },
 
     // Renaming goes through `updateDisplayName`; this endpoint would accept any name and image.
@@ -127,17 +134,18 @@ export function createAuth(config: AuthConfig) {
         const user = ctx.context.session?.user;
         if (!user || !allowPasskeyMail(user.id)) return;
         const url = new URL("/account/", config.baseURL).href;
-        const text = "A passkey was added to your Mochi account.";
-        const warning = "If it was not you, sign in and remove it on the account page.";
+        const text = m.mail_passkey_text();
+        const warning = m.mail_passkey_warning();
         void config
           .sendMail({
             to: user.email,
-            subject: "A passkey was added to your Mochi account",
+            subject: m.mail_passkey_subject(),
             text: `${text} ${warning}\n\n${url}`,
             html: mailHtml({
-              title: "New passkey",
+              lang: currentLocale(),
+              title: m.mail_passkey_title(),
               paragraphs: [text, warning],
-              button: { label: "Your account", url },
+              button: { label: m.nav_account(), url },
             }),
           })
           .catch((error: unknown) => console.error("sending the passkey e-mail failed:", (error as Error).message));
@@ -200,13 +208,14 @@ export function createAuth(config: AuthConfig) {
           void config
             .sendMail({
               to: email,
-              subject: "Your Mochi sign-in link",
-              text: `Open this link to sign in to Mochi (valid for 10 minutes):\n\n${url}\n\nIf you did not ask for it, ignore this message.`,
+              subject: m.mail_signin_subject(),
+              text: `${m.mail_signin_open()}\n\n${url}\n\n${m.mail_signin_ignore()}`,
               html: mailHtml({
-                title: "Sign in to Mochi",
-                paragraphs: ["Open this link to sign in to Mochi. It is valid for 10 minutes."],
-                button: { label: "Sign in", url },
-                footer: "If you did not ask for it, ignore this message.",
+                lang: currentLocale(),
+                title: m.mail_signin_title(),
+                paragraphs: [m.mail_signin_body()],
+                button: { label: m.nav_sign_in(), url },
+                footer: m.mail_signin_ignore(),
               }),
             })
             .catch((error: unknown) => console.error("sending the sign-in e-mail failed:", (error as Error).message));

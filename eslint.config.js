@@ -41,6 +41,7 @@ const ignores = [
   "**/yarn.lock",
   "**/server",
   "eslint.config.js",
+  "src/paraglide",
 ];
 
 export default tseslint.config(
@@ -65,6 +66,13 @@ export default tseslint.config(
   {
     rules: {
       "@typescript-eslint/no-explicit-any": "off",
+    },
+  },
+  {
+    // texts come from `~/lib/i18n/m`, which tells Paraglide the language of the request
+    ignores: ["src/lib/i18n/**"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: ["~/paraglide/*", "**/paraglide/*"] }],
     },
   },
 );

@@ -4,16 +4,14 @@ import { Mascot } from "~/components/mascot";
 import { PasskeySignIn } from "~/components/passkeys";
 import { callAuth } from "~/lib/auth";
 import { getAuth } from "~/lib/auth.server";
+import { m } from "~/lib/i18n/m";
 import { loginUrl, safeRedirectPath } from "~/lib/redirect";
 import { currentUserId, forwardSetCookies } from "~/lib/session";
 
 const baseURL = (ev: { env: { get(k: string): string | undefined } }) => ev.env.get("BETTER_AUTH_URL") ?? "";
 
 /** Better Auth sends a bad or used link back here. */
-const signInError = (code: string | null) =>
-  code === "429"
-    ? "Too many tries. Wait a minute and try again."
-    : "Sign-in did not work. An e-mail link may be old or already used: ask for a new one.";
+const signInError = (code: string | null) => (code === "429" ? m.login_error_rate() : m.login_error_link());
 
 /** Which sign-in methods are configured, and where to go afterwards. */
 export const useLoginOptions = routeLoader$((ev) => {
@@ -31,7 +29,7 @@ export const useMagicLink = routeAction$(async (data, ev) => {
   const email = typeof data.email === "string" ? data.email.trim() : "";
   // the labels of the domain exclude the dot: no backtracking
   if (email.length > 254 || !/^[^\s@]+@[^\s@.]+(\.[^\s@.]+)+$/.test(email))
-    return { ok: false as const, message: "Enter a valid e-mail address." };
+    return { ok: false as const, message: m.login_error_email() };
   const redirectTo = safeRedirectPath(data.redirectTo);
   try {
     // through the handler, so the rate limiter applies (see callAuth)
@@ -42,19 +40,19 @@ export const useMagicLink = routeAction$(async (data, ev) => {
       { email, callbackURL: redirectTo, errorCallbackURL: loginUrl(redirectTo) },
       ev.clientConn.ip ?? "",
     );
-    if (res.status === 429) return { ok: false as const, message: "Too many requests. Try again in a minute." };
-    if (!res.ok) return { ok: false as const, message: "We could not send the link. Try again in a minute." };
+    if (res.status === 429) return { ok: false as const, message: m.error_too_many() };
+    if (!res.ok) return { ok: false as const, message: m.login_error_send() };
   } catch (error) {
     console.error("magic link request failed:", (error as Error).message);
-    return { ok: false as const, message: "We could not send the link. Try again in a minute." };
+    return { ok: false as const, message: m.login_error_send() };
   }
   // The same answer whether or not the address is known.
-  return { ok: true as const, message: "Check your inbox: the sign-in link is valid for 10 minutes." };
+  return { ok: true as const, message: m.login_sent() };
 });
 
 export const useSocialSignIn = routeAction$(async (data, ev) => {
   const provider = data.provider === "google" || data.provider === "github" ? data.provider : null;
-  if (!provider) return { ok: false as const, message: "Unknown provider." };
+  if (!provider) return { ok: false as const, message: m.login_error_provider() };
   const redirectTo = safeRedirectPath(data.redirectTo);
   const res = await callAuth(
     getAuth(ev.env),
@@ -63,9 +61,9 @@ export const useSocialSignIn = routeAction$(async (data, ev) => {
     { provider, callbackURL: redirectTo, errorCallbackURL: loginUrl(redirectTo) },
     ev.clientConn.ip ?? "",
   );
-  if (res.status === 429) return { ok: false as const, message: "Too many requests. Try again in a minute." };
+  if (res.status === 429) return { ok: false as const, message: m.error_too_many() };
   const { url } = (res.ok ? await res.json() : {}) as { url?: string };
-  if (!url) return { ok: false as const, message: "Sign-in is not available right now." };
+  if (!url) return { ok: false as const, message: m.login_error_unavailable() };
   forwardSetCookies(ev, res.headers); // the OAuth state cookie(s)
   throw ev.redirect(302, url);
 });
@@ -80,7 +78,7 @@ export default component$(() => {
     <div class="card bg-base-100 shadow-bloom mx-auto w-full max-w-md">
       <div class="card-body gap-4">
         <Mascot pose={magic.value?.ok ? "peeking" : "happy"} class="mx-auto w-28" />
-        <h1 class="card-title justify-center text-2xl">Sign in</h1>
+        <h1 class="card-title justify-center text-2xl">{m.login_title()}</h1>
 
         {magic.value?.ok ? (
           <>
@@ -93,15 +91,13 @@ export default component$(() => {
               href={options.value.redirectTo === "/" ? "/login/" : loginUrl(options.value.redirectTo)}
               class="btn btn-ghost"
             >
-              Send another link
+              {m.login_send_another()}
             </a>
           </>
         ) : (
           <>
             <p class="text-neutral text-center">
-              {loc.url.searchParams.get("redirectTo")
-                ? "Sign in to continue. We will bring you right back."
-                : "We e-mail you a link, no password needed."}
+              {loc.url.searchParams.get("redirectTo") ? m.login_continue() : m.login_intro()}
             </p>
 
             {options.value.failed && !magic.value && (
@@ -113,10 +109,10 @@ export default component$(() => {
             <Form action={magic} class="flex flex-col gap-3">
               <input type="hidden" name="redirectTo" value={options.value.redirectTo} />
               <label class="input w-full">
-                <span class="label">E-mail</span>
-                <input type="email" name="email" required autocomplete="email" placeholder="you@example.com" />
+                <span class="label">{m.field_email()}</span>
+                <input type="email" name="email" required autocomplete="email" placeholder={m.login_email_example()} />
               </label>
-              <button class="btn btn-primary">E-mail me a sign-in link</button>
+              <button class="btn btn-primary">{m.login_submit()}</button>
             </Form>
 
             {magic.value && (
@@ -127,7 +123,7 @@ export default component$(() => {
           </>
         )}
 
-        <div class="divider my-0">or</div>
+        <div class="divider my-0">{m.common_or()}</div>
 
         <PasskeySignIn redirectTo={options.value.redirectTo} />
 
@@ -135,12 +131,12 @@ export default component$(() => {
           <input type="hidden" name="redirectTo" value={options.value.redirectTo} />
           {options.value.google && (
             <button class="btn btn-soft btn-primary" name="provider" value="google">
-              Continue with Google
+              {m.login_google()}
             </button>
           )}
           {options.value.github && (
             <button class="btn btn-soft btn-primary" name="provider" value="github">
-              Continue with GitHub
+              {m.login_github()}
             </button>
           )}
         </Form>
@@ -151,9 +147,9 @@ export default component$(() => {
         )}
 
         <p class="text-neutral text-center text-sm">
-          How Mochi handles your data:{" "}
+          {m.login_privacy()}{" "}
           <Link href="/privacy/" class="link">
-            Privacy
+            {m.footer_privacy()}
           </Link>
         </p>
       </div>
@@ -161,4 +157,4 @@ export default component$(() => {
   );
 });
 
-export const head: DocumentHead = { title: "Sign in · Mochi" };
+export const head: DocumentHead = () => ({ title: m.login_meta() });

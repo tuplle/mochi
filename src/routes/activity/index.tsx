@@ -17,9 +17,12 @@ import {
 import { EmptyState } from "~/components/empty-state";
 import { Icon } from "~/components/icon";
 import { getDb } from "~/lib/db/server";
+import { formatInstantDay } from "~/lib/format-day";
+import { formatPercent, personName } from "~/lib/i18n/format";
 import { loginUrl } from "~/lib/redirect";
 import { activityFeed, type FeedEntry } from "~/lib/services/activity";
 import { currentUserId } from "~/lib/session";
+import { m } from "~/lib/i18n/m";
 
 export const onRequest: RequestHandler = (ev) => {
   if (!currentUserId(ev)) throw ev.redirect(302, loginUrl("/activity/"));
@@ -30,7 +33,7 @@ export const useFeed = routeLoader$(async (ev) => {
   const days: { day: string; entries: FeedEntry[] }[] = [];
   for (const entry of entries) {
     // the server's time zone: set TZ where it runs
-    const day = new Date(entry.at).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+    const day = formatInstantDay(entry.at);
     if (days.at(-1)?.day !== day) days.push({ day, entries: [] });
     days.at(-1)!.entries.push(entry);
   }
@@ -62,37 +65,41 @@ const icons = (): Record<FeedEntry["type"], string> => ({
 
 /** The list is named under the sentence, so it is not repeated here. */
 function sentence({ type, actorName, itemName, share }: FeedEntry): string {
-  const who = actorName ?? "Someone";
-  const mine = share === null ? "" : ` (your share: ${share}%)`;
+  const name = personName(actorName);
+  const item = itemName ?? "";
   switch (type) {
     case "guest_joined":
-      return `${who} joined your list`;
+      return m.feed_guest_joined({ name });
     case "guest_left":
-      return `${who} left your list`;
+      return m.feed_guest_left({ name });
     case "item_added":
-      return `${who} added ${itemName}`;
+      return m.feed_item_added({ name, item });
     case "item_received":
-      return `${who} received ${itemName}`;
+      return m.feed_item_received({ name, item });
     case "item_reserved":
-      return `${itemName} was reserved`;
+      return m.feed_item_reserved({ item });
     case "item_released":
-      return `${itemName} is free again`;
+      return m.feed_item_released({ item });
     case "pool_joined":
-      return `${who} joined the gift for ${itemName}`;
+      return m.feed_pool_joined({ name, item });
     case "pool_left":
-      return `${who} left the gift for ${itemName}`;
+      return m.feed_pool_left({ name, item });
     case "join_requested":
-      return `${who} asks to join the gift for ${itemName}`;
+      return m.feed_join_requested({ name, item });
     case "join_approved":
-      return `Your request to join the gift for ${itemName} was approved`;
+      return m.feed_join_approved({ item });
     case "join_declined":
-      return `Your request to join the gift for ${itemName} was declined`;
+      return m.feed_join_declined({ item });
     case "wish_changed":
-      return `${itemName} was changed (name, price or link), and you are chipping in for it`;
+      return m.feed_wish_changed({ item });
     case "wish_removed":
-      return `${itemName} was removed from the list, together with your gift${mine}`;
+      return share === null
+        ? m.feed_wish_removed({ item })
+        : m.feed_wish_removed_share({ item, share: formatPercent(share) });
     case "list_deleted":
-      return `The list was deleted, together with your gift for ${itemName}${mine}`;
+      return share === null
+        ? m.feed_list_deleted({ item })
+        : m.feed_list_deleted_share({ item, share: formatPercent(share) });
   }
 }
 
@@ -113,23 +120,19 @@ export default component$(() => {
 
   return (
     <div class="mx-auto flex w-full max-w-3xl flex-col gap-4">
-      <h1 class="text-2xl font-bold">Activity</h1>
+      <h1 class="text-2xl font-bold">{m.activity_title()}</h1>
 
       {hasNews.value && (
         <output class="alert alert-info">
-          <span>There is new activity.</span>
+          <span>{m.activity_new()}</span>
           <button type="button" class="btn btn-primary" onClick$={() => location.reload()}>
-            Refresh
+            {m.activity_refresh()}
           </button>
         </output>
       )}
 
       {feed.value.days.length === 0 && (
-        <EmptyState
-          pose="sleepy"
-          title="Nothing here yet"
-          text="New wishes, gift news and people joining your lists show up here."
-        />
+        <EmptyState pose="sleepy" title={m.activity_empty_title()} text={m.activity_empty_text()} />
       )}
 
       {feed.value.days.map(({ day, entries }) => (
@@ -157,9 +160,9 @@ export default component$(() => {
         </section>
       ))}
 
-      {feed.value.days.length > 0 && <p class="text-neutral text-center">You're all caught up.</p>}
+      {feed.value.days.length > 0 && <p class="text-neutral text-center">{m.activity_done()}</p>}
     </div>
   );
 });
 
-export const head: DocumentHead = { title: "Activity · Mochi" };
+export const head: DocumentHead = () => ({ title: m.activity_meta() });

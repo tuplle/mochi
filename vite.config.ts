@@ -8,6 +8,7 @@ import { defineConfig, type UserConfig } from "vite";
 import { configDefaults } from "vitest/config";
 import pkg from "./package.json";
 import tailwindcss from "@tailwindcss/vite";
+import { paraglideVitePlugin } from "@inlang/paraglide-js";
 type PkgDep = Record<string, string>;
 const { dependencies = {}, devDependencies = {} } = pkg as any as {
   dependencies: PkgDep;
@@ -21,7 +22,21 @@ errorOnDuplicatesPkgDeps(devDependencies, dependencies);
 
 export default defineConfig(({ command, mode }): UserConfig => {
   return {
-    plugins: [qwikRouter(), qwikVite(), tailwindcss()],
+    plugins: [
+      // the same options as the `i18n:compile` script
+      paraglideVitePlugin({
+        project: "./project.inlang",
+        outdir: "./src/paraglide",
+        // only ever the base locale: the app decides the language itself (src/lib/i18n),
+        // and with a cookie strategy Paraglide would write one nobody asked for
+        strategy: ["baseLocale"],
+        emitTsDeclarations: true,
+        outputStructure: "message-modules",
+      }),
+      qwikRouter(),
+      qwikVite(),
+      tailwindcss(),
+    ],
     // `~/*` imports, see `paths` in tsconfig.json
     resolve: { tsconfigPaths: true },
     // This tells Vite which dependencies to pre-build in dev mode.
